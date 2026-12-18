@@ -1,0 +1,507 @@
+"""Web entry point: pages, JSON API, and default-deny login protection."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from urllib.parse import quote
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import accounts, chats, config, knowledge, llm, qa, usage, youtube
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("app")
+
+STATIC_DIR = config.BASE_DIR / "static"
+PUBLIC_PATHS = {"/login", "/api/login"}
+
+app = FastAPI(title="RAG Chatbot", docs_url=None, redoc_url=None)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    knowledge.init_db()
+    chats.init_schema()
+    accounts.init()
+    if not accounts.list_all():
+        log.warning("沒有任何帳號，將無法登入。請在 .env 的 APP_ACCOUNTS 設定第一個（管理員）帳號。")
+    if not llm.available():
+        log.warning("OPENAI_API_KEY 未設定：資料庫問答可用，但沒有 AI 整理、AI 備援與語意搜尋。")
+    else:
+        # Passages stored before semantic search existed get their vectors in the background.
+        threading.Thread(target=_backfill, daemon=True).start()
+
+
+def _backfill() -> None:
+    try:
+        knowledge.backfill_embeddings()
+    except Exception:
+        log.exception("semantic vector backfill failed")
+
+
+# ---------- login protection (default deny) ----------
+
+class RequireLogin:
+    """Default deny: every page and API needs a logged-in, enabled account.
+    A plain ASGI middleware (not @app.middleware) so streamed answers are passed on chunk by chunk."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        if path in PUBLIC_PATHS or path.startswith("/static/"):
+            return await self.app(scope, receive, send)
+
+        session = scope["session"]
+        now = int(time.time())
+        logged_in = (now - int(session.get("last_active", 0)) < config.SESSION_IDLE_SECONDS
+                     and await run_in_threadpool(accounts.is_active, session.get("account")))
+        if not logged_in:  # (a disabled account is logged out at once)
+            session.clear()
+            response = (JSONResponse({"error": "請先登入。"}, status_code=401) if path.startswith("/api/")
+                        else RedirectResponse("/login", status_code=303))
+            return await response(scope, receive, send)
+
+        session["last_active"] = now  # sliding 8-hour idle timeout
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RequireLogin)
+# Added after RequireLogin, so it runs first and the session is available.
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=config.SESSION_SECRET,
+    max_age=config.SESSION_IDLE_SECONDS,
+    same_site="strict",
+    https_only=False,
+)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+# ---------- pages ----------
+
+@app.get("/")
+def index_page():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/login")
+def login_page(request: Request):
+    if request.session.get("account"):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+# ---------- auth API ----------
+
+class LoginBody(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/api/login")
+async def login(body: LoginBody, request: Request):
+    if not body.username.strip() or not body.password:
+        return JSONResponse({"error": "請輸入帳號和密碼。"}, status_code=400)
+    # The account is identified by the username + password pair (several accounts may share a username).
+    match, error = await run_in_threadpool(accounts.authenticate, body.username, body.password)
+    if match is None:
+        return JSONResponse({"error": error}, status_code=401)
+    request.session.clear()
+    request.session["account"] = match["id"]
+    request.session["user"] = match["username"]
+    request.session["last_active"] = int(time.time())
+    return {"ok": True, "user": match["username"]}
+
+
+@app.post("/api/logout")
+def logout(request: Request):
+    request.session.clear()
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    return {
+        "user": request.session.get("user"),
+        "account": request.session.get("account"),
+        "ai_available": llm.available(),
+        "default_threshold": config.RELEVANCE_THRESHOLD,
+        "max_kbs": config.MAX_KBS_PER_ACCOUNT,
+        "is_admin": bool((accounts.get(request.session.get("account")) or {}).get("is_admin")),
+    }
+
+
+# ---------- knowledge base API ----------
+
+def _account(request: Request) -> str:
+    return request.session["account"]  # guaranteed by the login middleware
+
+
+class KbBody(BaseModel):
+    name: str = ""
+
+
+@app.get("/api/kbs")
+def list_kbs(request: Request):
+    return knowledge.list_kbs(_account(request))
+
+
+@app.post("/api/kbs")
+def create_kb(body: KbBody, request: Request):
+    try:
+        return knowledge.create_kb(_account(request), body.name)
+    except knowledge.UploadError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("create kb failed")
+        return JSONResponse({"error": "建立資料庫失敗，請再試一次。"}, status_code=500)
+
+
+class KbSettingsBody(BaseModel):
+    threshold: float | None = None
+    ai_fallback: bool | None = None
+
+
+@app.patch("/api/kbs/{kb_id}")
+def update_kb_settings(kb_id: int, body: KbSettingsBody, request: Request):
+    try:
+        kb = knowledge.update_kb_settings(_account(request), kb_id, body.threshold, body.ai_fallback)
+    except knowledge.UploadError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("update kb settings failed")
+        return JSONResponse({"error": "儲存設定失敗，請再試一次。"}, status_code=500)
+    if kb is None:
+        return JSONResponse({"error": "找不到這個資料庫，可能已被刪除。"}, status_code=404)
+    return kb
+
+
+
+@app.delete("/api/kbs/{kb_id}")
+def delete_kb(kb_id: int, request: Request):
+    try:
+        deleted = knowledge.delete_kb(_account(request), kb_id)
+    except Exception:
+        log.exception("delete kb failed")
+        return JSONResponse({"error": "刪除資料庫失敗，請再試一次。"}, status_code=500)
+    if not deleted:
+        return JSONResponse({"error": "找不到這個資料庫，可能已被刪除。"}, status_code=404)
+    return {"ok": True}
+
+
+@app.get("/api/documents")
+def list_documents(request: Request):
+    return knowledge.list_documents(_account(request))
+
+
+@app.post("/api/documents")
+async def upload_document(request: Request, kb_id: str = Form(...), file: UploadFile = File(...)):
+    account = _account(request)
+    meter = usage.Meter(account)
+    try:
+        data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+        # Extraction may call the AI (photos, semantic vectors): run it off the event loop.
+        result = await run_in_threadpool(knowledge.add_document, account, kb_id, file.filename or "", data, meter)
+    except knowledge.UploadError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("upload failed")
+        return JSONResponse({"error": "上傳時發生錯誤，請再試一次。"}, status_code=500)
+    finally:
+        await file.close()
+        meter.flush()
+    return result
+
+
+@app.delete("/api/documents/{document_id}")
+def delete_document(document_id: int, request: Request):
+    try:
+        deleted = knowledge.delete_document(_account(request), document_id)
+    except Exception:
+        log.exception("delete failed")
+        return JSONResponse({"error": "刪除失敗，請再試一次。"}, status_code=500)
+    if not deleted:
+        return JSONResponse({"error": "找不到這份文件，可能已被刪除。"}, status_code=404)
+    return {"ok": True}
+
+
+_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+}
+
+
+@app.get("/api/documents/{document_id}/file")
+def open_document(document_id: int, request: Request):
+    """Open the stored original file in the browser (Word files are downloaded)."""
+    doc = knowledge.get_document_file(_account(request), document_id)
+    if doc is None:
+        return JSONResponse({"error": "找不到這份文件的原始檔（較早上傳的文件沒有保存原始檔）。"}, status_code=404)
+    name = quote(doc["file_name"])
+    disposition = "attachment" if doc["file_type"] == ".docx" else "inline"
+    return Response(content=doc["content"], media_type=_MEDIA_TYPES.get(doc["file_type"], "application/octet-stream"),
+                    headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{name}",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+# ---------- YouTube video API ----------
+
+class VideoBody(BaseModel):
+    kb_id: int
+    url: str = ""
+
+
+@app.get("/api/videos")
+def list_videos(request: Request):
+    return knowledge.list_videos(_account(request))
+
+
+@app.post("/api/videos")
+def add_video(body: VideoBody, request: Request):
+    meter = usage.Meter(_account(request))
+    try:
+        return knowledge.add_video(_account(request), body.kb_id, body.url, meter)
+    except (knowledge.UploadError, youtube.VideoError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("add video failed")
+        return JSONResponse({"error": "加入影片時發生錯誤，請再試一次。"}, status_code=500)
+    finally:
+        meter.flush()
+
+
+@app.delete("/api/videos/{row_id}")
+def delete_video(row_id: int, request: Request):
+    try:
+        deleted = knowledge.delete_video(_account(request), row_id)
+    except Exception:
+        log.exception("delete video failed")
+        return JSONResponse({"error": "刪除失敗，請再試一次。"}, status_code=500)
+    if not deleted:
+        return JSONResponse({"error": "找不到這部影片，可能已被刪除。"}, status_code=404)
+    return {"ok": True}
+
+
+# ---------- chat rooms (made by the user, each with its own ticked knowledge bases) ----------
+
+@app.get("/api/rooms")
+def list_rooms(request: Request):
+    return chats.list_rooms(_account(request))
+
+
+class RoomBody(BaseModel):
+    name: str | None = None
+    kb_ids: list[int] | None = None
+
+
+@app.post("/api/rooms")
+def create_room(body: RoomBody, request: Request):
+    try:
+        return chats.create_room(_account(request), body.name or "", body.kb_ids)
+    except chats.RoomError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.patch("/api/rooms/{room_id}")
+def update_room(room_id: int, body: RoomBody, request: Request):
+    try:
+        return chats.update_room(_account(request), room_id, body.name, body.kb_ids)
+    except chats.RoomError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.delete("/api/rooms/{room_id}")
+def delete_room(room_id: int, request: Request):
+    if not chats.delete_room(_account(request), room_id):
+        return JSONResponse({"error": "找不到這個聊天室，可能已被刪除。"}, status_code=404)
+    return {"ok": True}
+
+
+# ---------- daily records of a chat room ----------
+
+@app.get("/api/conversations")
+def list_conversations(room: str, request: Request):
+    if not chats.valid_room(_account(request), room):
+        return JSONResponse({"error": "找不到這個聊天室。"}, status_code=404)
+    return chats.list_conversations(_account(request), room)
+
+
+@app.get("/api/conversations/{conversation_id}/messages")
+def conversation_messages(conversation_id: int, request: Request):
+    items = chats.get_messages(_account(request), conversation_id)
+    if items is None:
+        return JSONResponse({"error": "找不到這個對話，可能已被刪除。"}, status_code=404)
+    return items
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def delete_conversation(conversation_id: int, request: Request):
+    if not chats.delete_conversation(_account(request), conversation_id):
+        return JSONResponse({"error": "找不到這個對話，可能已被刪除。"}, status_code=404)
+    return {"ok": True}
+
+
+# ---------- Q&A API (streamed) ----------
+
+class AskBody(BaseModel):
+    room: str
+    question: str = ""
+    kb_ids: list[int] = []  # ignored: the chat room's own ticked KBs are searched
+    spoken: bool = False    # voice chat: answer in a short conversational style
+
+
+@app.post("/api/ask")
+def ask(body: AskBody, request: Request):
+    """Streams the answer as newline-delimited JSON events (see qa.py)."""
+    try:
+        turn = qa.prepare(_account(request), body.room, body.question, body.kb_ids, body.spoken)
+    except qa.QuestionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def events():
+        # Each step of the (blocking) answer generator runs in a worker thread, so every
+        # progress event is sent the moment it is ready.
+        steps = qa.stream(turn)
+        done = object()
+        while (event := await run_in_threadpool(next, steps, done)) is not done:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             # nosniff: otherwise the browser holds the first ~1 KB back to guess the type,
+                             # and the first progress events arrive late.
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                                      "X-Content-Type-Options": "nosniff"})
+
+
+# ---------- usage dashboard ----------
+
+@app.get("/api/usage")
+def usage_summary(request: Request, days: int = 14):
+    summary = usage.summary(_account(request), days)
+    kbs = knowledge.list_kbs(_account(request))
+    summary["knowledge"] = {
+        "kbs": len(kbs),
+        "documents": sum(k["doc_count"] for k in kbs),
+        "videos": sum(k["video_count"] for k in kbs),
+    }
+    summary["prices_note"] = "費用為依公開價格的估算值，實際金額以 OpenAI 帳單為準。"
+    return summary
+
+
+# ---------- text to speech (natural voice for the chatbot) ----------
+
+class SpeechBody(BaseModel):
+    text: str = ""
+
+
+@app.post("/api/tts")
+def text_to_speech(body: SpeechBody, request: Request):
+    text = body.text.strip()[:1500]
+    if not text:
+        return JSONResponse({"error": "沒有要朗讀的內容。"}, status_code=400)
+    meter = usage.Meter(_account(request))
+    try:
+        audio = llm.speech(text, meter)
+    except llm.LLMError as exc:
+        # The browser falls back to its built-in voice.
+        return JSONResponse({"error": "AI 語音暫時無法使用。", "kind": exc.kind}, status_code=503)
+    finally:
+        meter.flush()
+    return Response(content=audio, media_type="audio/mpeg")
+
+
+# ---------- knowledge base overview ----------
+
+@app.get("/api/kbs/{kb_id}/overview")
+async def kb_overview(kb_id: int, request: Request, refresh: bool = False):
+    account = _account(request)
+    meter = usage.Meter(account)
+    result = await run_in_threadpool(knowledge.kb_overview, account, kb_id, refresh, meter)
+    meter.flush()
+    if result is None:
+        return JSONResponse({"error": "找不到這個資料庫，可能已被刪除。"}, status_code=404)
+    return result
+
+
+# ---------- chat history search ----------
+
+@app.get("/api/chat-search")
+def chat_search(q: str, request: Request):
+    if len(q.strip()) > 100:
+        return JSONResponse({"error": "搜尋文字太長。"}, status_code=400)
+    return chats.search(_account(request), q)
+
+
+# ---------- admin ----------
+
+def _require_admin(request: Request) -> JSONResponse | None:
+    me_ = accounts.get(_account(request))
+    if not me_ or not me_["is_admin"]:
+        return JSONResponse({"error": "只有管理員可以使用這個功能。"}, status_code=403)
+    return None
+
+
+@app.get("/api/admin/accounts")
+def admin_accounts(request: Request, days: int = 30):
+    if (denied := _require_admin(request)) is not None:
+        return denied
+    days = max(1, min(days, 90))
+    result = []
+    for acct in accounts.list_all():
+        kbs = knowledge.list_kbs(acct["id"])
+        use = usage.summary(acct["id"], days)
+        result.append({**acct, "kbs": len(kbs),
+                       "documents": sum(kb["doc_count"] for kb in kbs), "videos": sum(kb["video_count"] for kb in kbs),
+                       "questions": use["questions"], "tokens": use["tokens"], "cost_usd": use["cost_usd"],
+                       "is_me": acct["id"] == _account(request)})
+    return {"days": days, "accounts": result, "prices_note": "費用為依公開價格的估算值，實際金額以 OpenAI 帳單為準。"}
+
+
+class NewAccountBody(BaseModel):
+    username: str = ""
+    password: str = ""
+    is_admin: bool = False
+
+
+@app.post("/api/admin/accounts")
+async def admin_create_account(body: NewAccountBody, request: Request):
+    if (denied := _require_admin(request)) is not None:
+        return denied
+    try:
+        return await run_in_threadpool(accounts.create, body.username, body.password, body.is_admin)
+    except accounts.AccountError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+class AccountUpdateBody(BaseModel):
+    password: str | None = None
+    disabled: bool | None = None
+    is_admin: bool | None = None
+
+
+@app.patch("/api/admin/accounts/{account_id}")
+async def admin_update_account(account_id: str, body: AccountUpdateBody, request: Request):
+    if (denied := _require_admin(request)) is not None:
+        return denied
+    try:
+        if body.password is not None:
+            await run_in_threadpool(accounts.reset_password, account_id, body.password)
+        return accounts.update_flags(account_id, _account(request), body.disabled, body.is_admin)
+    except accounts.AccountError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)

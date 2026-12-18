@@ -1,0 +1,22 @@
+{
+  "stage": "domain-design",
+  "upstream_ids": ["US2.1","US3.1","US1.1","US1.2","US1.3","US2.2","US2.3","US2.4","US2.5","US3.2","US4.1","US3.3","US3.4","US4.2","US5.1","US5.2"],
+  "coverage": [
+    { "id": "US1.1", "status": "OK", "target": "Auth, AccountConfig" },
+    { "id": "US1.2", "status": "OK", "target": "Auth, LoginSession, WebUI" },
+    { "id": "US1.3", "status": "OK", "target": "Auth, WebUI" },
+    { "id": "US2.1", "status": "OK", "target": "KnowledgeBase, Document, Chunk" },
+    { "id": "US2.2", "status": "OK", "target": "KnowledgeBase, Document" },
+    { "id": "US2.3", "status": "OK", "target": "KnowledgeBase, Document" },
+    { "id": "US2.4", "status": "OK", "target": "KnowledgeBase, KnowledgeBaseInfo" },
+    { "id": "US2.5", "status": "OK", "target": "KnowledgeBase, Document, Chunk" },
+    { "id": "US3.1", "status": "OK", "target": "QuestionAnswering, KnowledgeBase, LLMGateway" },
+    { "id": "US3.2", "status": "OK", "target": "QuestionAnswering, KnowledgeBase" },
+    { "id": "US3.3", "status": "OK", "target": "QuestionAnswering, KnowledgeBase" },
+    { "id": "US3.4", "status": "OK", "target": "QuestionAnswering, WebUI" },
+    { "id": "US4.1", "status": "OK", "target": "QuestionAnswering, LLMGateway" },
+    { "id": "US4.2", "status": "OK", "target": "LLMGateway, QuestionAnswering, WebUI" },
+    { "id": "US5.1", "status": "OK", "target": "WebUI, LLMGateway" },
+    { "id": "US5.2", "status": "OK", "target": "Auth, LLMGateway" }
+  ]
+}

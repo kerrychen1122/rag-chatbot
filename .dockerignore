@@ -1,0 +1,21 @@
+# 只把執行需要的檔案送進映像；金鑰、資料與開發工具一律排除
+.env
+.env.*
+!.env.example
+data/
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.git/
+.gitignore
+.gitattributes
+.claude/
+.aidlc/
+aidlc/
+aidlc.settings*.json
+.mcp.json
+repos.local.json
+Dockerfile
+compose.yaml
+README.md

@@ -1,0 +1,21 @@
+# 一個指令啟動：docker compose up -d --build
+# 停止：docker compose down（資料留在 data/ 資料夾，不會消失）
+services:
+  web:
+    build: .
+    image: rag-chatbot:latest
+    container_name: rag-chatbot
+    restart: unless-stopped
+    # 金鑰、帳號密碼從 .env 讀取，不會被打包進映像
+    env_file: .env
+    environment:
+      # 這三項以容器設定為準，會蓋過 .env 裡的值
+      HOST: 0.0.0.0
+      PORT: "8765"
+      DATA_DIR: /app/data
+    ports:
+      # 左邊是主機的連接埠，要換成別的埠只改左邊，例如 "80:8765"
+      - "8765:8765"
+    volumes:
+      # 帳號、資料庫、文件、聊天紀錄都存在這裡；重建容器也不會遺失
+      - ./data:/app/data
