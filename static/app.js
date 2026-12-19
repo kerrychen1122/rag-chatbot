@@ -6,14 +6,83 @@ const state = {
 };
 const $ = (id) => document.getElementById(id);
 
+// ---------- console log for testers ----------
+// Errors are always printed. Detailed logs (every API call, each step of an answer) are printed
+// when debug mode is on: add ?debug=1 to the address, or run rag.debug(true) in the console.
+// Every request carries a request id (also in the server log: search Render → Logs for it).
+// Passwords, keys and file contents are never printed.
+const devlog = {
+  on: new URLSearchParams(location.search).get("debug") === "1" || localStorage.getItem("rag-debug") === "1",
+  newId: () => "req_" + Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join(""),
+  // Which layer failed, so a tester can tell what kind of problem it is.
+  kind(status) {
+    if (status === 0) return "網路";
+    if (status === 401) return "登入";
+    if (status === 403) return "權限";
+    if (status === 404) return "找不到";
+    if (status === 413 || (status >= 400 && status < 500)) return "輸入";
+    if (status === 502 || status === 503 || status === 504) return "伺服器暫停";
+    return "伺服器";
+  },
+  info(...args) { if (this.on) console.info(...args); },
+  error(kind, what, detail, rid) {
+    console.error(`%c[錯誤・${kind}]%c ${what} → ${detail}  請求編號 ${rid}`, "color:#c00;font-weight:bold", "");
+  },
+};
+if (new URLSearchParams(location.search).get("debug") === "1") localStorage.setItem("rag-debug", "1");
+window.rag = {
+  debug(on = true) {
+    devlog.on = Boolean(on);
+    localStorage.setItem("rag-debug", devlog.on ? "1" : "0");
+    return devlog.on ? "詳細紀錄已開啟（重新整理後仍保留）" : "詳細紀錄已關閉";
+  },
+};
+if (devlog.on) console.info("%c[RAG] 詳細紀錄已開啟，輸入 rag.debug(false) 關閉", "color:#2563eb;font-weight:bold");
+
+class ApiError extends Error {
+  constructor(message, { status, kind, requestId }) {
+    super(message);
+    Object.assign(this, { status, kind, requestId, logged: true });
+  }
+}
+
+// Unexpected JavaScript errors: print them with a clear tag so testers can tell them from server errors.
+window.addEventListener("error", (e) => console.error(`%c[錯誤・前端]%c ${e.message}（${e.filename}:${e.lineno}）`,
+  "color:#c00;font-weight:bold", ""));
+window.addEventListener("unhandledrejection", (e) => {
+  if (!(e.reason && e.reason.logged)) {
+    console.error("%c[錯誤・前端]%c 未處理的錯誤：", "color:#c00;font-weight:bold", "", e.reason);
+  }
+});
+
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
+  const rid = devlog.newId();
+  const method = (options.method || "GET").toUpperCase();
+  const started = performance.now();
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers: { ...(options.headers || {}), "X-Request-ID": rid } });
+  } catch (err) {
+    devlog.error("網路", `${method} ${path}`, `連不到伺服器（${err.message}）。伺服器可能正在休眠喚醒中，請稍候再試`, rid);
+    throw new ApiError("連不到伺服器，請稍候再試。", { status: 0, kind: "網路", requestId: rid });
+  }
+  const ms = Math.round(performance.now() - started);
+  const id = res.headers.get("X-Request-ID") || rid;
   if (res.status === 401) {
+    devlog.error("登入", `${method} ${path}`, "401 未登入或登入逾時，轉到登入頁", id);
     window.location.href = "/login";
-    throw new Error("請先登入。");
+    throw new ApiError("請先登入。", { status: 401, kind: "登入", requestId: id });
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "發生錯誤，請再試一次。");
+  if (!res.ok) {
+    const kind = devlog.kind(res.status);
+    const message = data.error || "發生錯誤，請再試一次。";
+    devlog.error(kind, `${method} ${path}`, `${res.status}「${message}」（${ms}ms）`, id);
+    // Server errors show the id on screen too, so it ends up in the tester's screenshot.
+    throw new ApiError(res.status >= 500 && !message.includes(id) ? `${message}（請求編號 ${id}）` : message,
+      { status: res.status, kind, requestId: id });
+  }
+  devlog.info(`%c[API]%c ${method} ${path} → ${res.status}（${ms}ms）${id}`, "color:#16a34a", "");
   return data;
 }
 
@@ -977,21 +1046,53 @@ $("ask-form").addEventListener("submit", async (event) => {
   let text = "";
   const box = $("messages");
   const follow = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight; };
+  let rid = devlog.newId();
+  const started = performance.now();
+  const at = () => `${((performance.now() - started) / 1000).toFixed(1)}s`;
+  const label = `[提問] ${question.length > 30 ? question.slice(0, 30) + "…" : question}（聊天室：${roomLabel()}）`;
+  if (devlog.on) console.groupCollapsed(`%c${label}`, "color:#2563eb;font-weight:bold");
   try {
-    const res = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ room: state.room, question, kb_ids: kbIds, spoken: voice.active }),
-    });
+    let res;
+    try {
+      res = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Request-ID": rid },
+        body: JSON.stringify({ room: state.room, question, kb_ids: kbIds, spoken: voice.active }),
+      });
+    } catch (err) {
+      devlog.error("網路", "POST /api/ask", `連不到伺服器（${err.message}）`, rid);
+      throw Object.assign(new Error("連不到伺服器，請稍候再試。"), { logged: true });
+    }
+    rid = res.headers.get("X-Request-ID") || rid;
+    devlog.info(`請求編號 ${rid}，搜尋的資料庫 ID：${JSON.stringify(kbIds)}`);
     if (res.status === 401) {
+      devlog.error("登入", "POST /api/ask", "401 未登入或登入逾時，轉到登入頁", rid);
       window.location.href = "/login";
       return;
     }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "發生錯誤，請再試一次。");
+      const message = data.error || "發生錯誤，請再試一次。";
+      devlog.error(devlog.kind(res.status), "POST /api/ask", `${res.status}「${message}」`, rid);
+      throw Object.assign(new Error(res.status >= 500 && !message.includes(rid) ? `${message}（請求編號 ${rid}）` : message),
+        { logged: true });
     }
     for await (const ev of readEvents(res)) {
+      if (ev.event === "status") devlog.info(`${at()}  ${ev.text}`);
+      else if (ev.event === "debug" && devlog.on) {
+        const s = ev.search;
+        console.info(`${at()}  搜尋結果：候選 ${s.candidates} 段` +
+          (s.rewritten ? `，改寫為「${s.rewritten}」` : "") +
+          (s.keywords ? `，關鍵字 ${JSON.stringify(s.keywords)}` : "") +
+          (s.reranked ? `，AI 重新排序 ${s.reranked} 段` : "") +
+          (s.empty_kbs.length ? `，空的資料庫：${s.empty_kbs.join("、")}` : ""));
+        if (s.top.length) console.table(s.top.map((p) => ({ 資料庫: p.kb, 來源: p.file, 頁: p.page ?? "", 相關度: p.score,
+          門檻: p.threshold, "達門檻": p.score >= p.threshold ? "✔" : "✖", "AI 評分": p.rerank ?? "" })));
+      } else if (ev.event === "answer") devlog.info(`${at()}  開始回答，類型：${ev.type}`);
+      else if (ev.event === "done") {
+        devlog.info(`${at()}  完成：類型 ${ev.type}${ev.label ? `（${ev.label}）` : ""}，出處 ${(ev.sources || []).length} 筆，訊息編號 ${ev.message_id}`);
+        if (ev.type === "error") devlog.error("AI", "POST /api/ask", `回答失敗「${ev.content}」`, rid);
+      } else if (ev.event === "followups") devlog.info(`${at()}  推薦追問 ${ev.questions.length} 題`);
       if (ev.event === "start") {
         if (ev.heard) {
           // Speech recognition misheard some words and they were corrected before searching.
@@ -1028,9 +1129,13 @@ $("ask-form").addEventListener("submit", async (event) => {
         follow();
       }
     }
-    if (!answered) throw new Error("回答中斷，請再試一次。");
+    if (!answered) {
+      devlog.error("伺服器", "POST /api/ask", "串流在完成前中斷", rid);
+      throw Object.assign(new Error(`回答中斷，請再試一次。（請求編號 ${rid}）`), { logged: true });
+    }
     refreshDayList();
   } catch (err) {
+    if (!err.logged) devlog.error("前端", "提問", `${err.name}: ${err.message}`, rid);
     loading.remove();
     row.content.append(el("div", { class: "card card-error", role: "alert", text: `✖ ${err.message}` }));
     if (!answered) {
@@ -1038,6 +1143,8 @@ $("ask-form").addEventListener("submit", async (event) => {
       voice.afterAnswer(answered);
     }
   } finally {
+    devlog.info(`總耗時 ${at()}，請求編號 ${rid}`);
+    if (devlog.on) console.groupEnd();
     state.streaming = false;
     updateAskState();
     if (!voice.active) textarea.focus();

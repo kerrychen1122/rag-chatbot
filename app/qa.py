@@ -201,6 +201,13 @@ def _meta(result: dict) -> dict:
 def _answer(turn: Turn, question: str, history: list[dict]):
     """Generator: yields answer/delta events and returns the final result dict."""
     passages, empty_kbs, info = yield from _search(turn, question, history)
+    # For the browser console (testers): what the search found, before the answer is written.
+    yield {"event": "debug", "search": {
+        "rewritten": info.get("rewritten"), "keywords": info.get("keywords"), "reranked": info.get("reranked"),
+        "candidates": len(passages), "empty_kbs": empty_kbs,
+        "top": [{"kb": p.get("kb_name"), "file": p.get("file_name"), "page": p.get("page"), "score": p["score"],
+                 "rerank": p.get("rerank"), "threshold": turn.kbs[p["kb_id"]]["threshold"]} for p in passages[:5]],
+    }}
     result = yield from _answer_from(turn, question, history, passages, empty_kbs)
     note = _search_note(info)
     if note and result["type"] == "kb":

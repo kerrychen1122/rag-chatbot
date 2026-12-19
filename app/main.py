@@ -15,9 +15,9 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import accounts, chats, config, knowledge, llm, qa, usage, youtube
+from . import accounts, chats, config, knowledge, llm, qa, requestlog, usage, youtube
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+requestlog.setup_logging()
 log = logging.getLogger("app")
 
 STATIC_DIR = config.BASE_DIR / "static"
@@ -86,6 +86,8 @@ app.add_middleware(
     same_site="strict",
     https_only=False,
 )
+# Added last, so it runs first: every request (even a rejected one) gets an id.
+app.add_middleware(requestlog.RequestId)
 
 class RevalidatingStaticFiles(StaticFiles):
     """Browsers must check for a newer app.js / app.css on every load (a 304 when unchanged),
