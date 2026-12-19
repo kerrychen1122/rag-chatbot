@@ -512,7 +512,21 @@ async def admin_update_account(account_id: str, body: AccountUpdateBody, request
         return denied
     try:
         if body.password is not None:
-            await run_in_threadpool(accounts.reset_password, account_id, body.password)
+            await run_in_threadpool(accounts.reset_password, account_id, body.password, _account(request))
         return accounts.update_flags(account_id, _account(request), body.disabled, body.is_admin)
     except accounts.AccountError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.delete("/api/admin/accounts/{account_id}")
+async def admin_delete_account(account_id: str, request: Request):
+    if (denied := _require_admin(request)) is not None:
+        return denied
+    try:
+        await run_in_threadpool(accounts.delete, account_id, _account(request))
+    except accounts.AccountError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:  # noqa: BLE001
+        log.exception("刪除帳號失敗")
+        return JSONResponse({"error": "刪除帳號失敗，請再試一次。"}, status_code=500)
+    return {"ok": True}

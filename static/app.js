@@ -1448,10 +1448,11 @@ async function loadAdmin() {
   const tbody = el("tbody");
   for (const a of list) {
     const reset = el("button", { class: "btn btn-secondary btn-small", type: "button", text: "重設密碼" });
+    reset.disabled = a.is_owner && !a.is_me;
     reset.addEventListener("click", () => openPasswordDialog(a));
     const toggle = el("button", { class: a.disabled ? "btn btn-secondary btn-small" : "btn btn-danger btn-small",
       type: "button", text: a.disabled ? "啟用" : "停用" });
-    toggle.disabled = a.is_me;
+    toggle.disabled = a.is_me || a.is_owner;
     toggle.addEventListener("click", () => {
       if (a.disabled) return adminPatch(a, { disabled: false }, `已啟用帳號「${a.username}」。`);
       confirmAction("停用帳號", `確定要停用帳號「${a.username}」嗎？停用後這個帳號會立即被登出、無法再登入；資料會保留，之後可以再啟用。`,
@@ -1459,11 +1460,26 @@ async function loadAdmin() {
     });
     const role = el("button", { class: "btn btn-secondary btn-small", type: "button",
       text: a.is_admin ? "取消管理員" : "設為管理員" });
-    role.disabled = a.is_me;
+    role.disabled = a.is_me || a.is_owner;
     role.addEventListener("click", () => adminPatch(a, { is_admin: !a.is_admin },
       `已${a.is_admin ? "取消" : "設定"}「${a.username}」的管理員權限。`));
+    const remove = el("button", { class: "btn btn-danger btn-small", type: "button", text: "刪除" });
+    remove.disabled = a.is_me || a.is_owner;
+    if (a.is_owner) remove.title = "主帳號不能刪除";
+    remove.addEventListener("click", () => confirmAction("刪除帳號",
+      `確定要刪除帳號「${a.username}」（ID：${a.id}）嗎？這個帳號的資料庫、文件、聊天室與聊天紀錄會全部刪除，無法復原。`,
+      async () => {
+        try {
+          await api(`/api/admin/accounts/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+          setAdminStatus(`已刪除帳號「${a.username}」。`, "msg-success");
+        } catch (err) {
+          setAdminStatus(err.message, "msg-error");
+        }
+        await loadAdmin();
+      }, "刪除"));
     tbody.append(el("tr", { class: a.disabled ? "row-disabled" : "" },
       el("td", {}, el("strong", { text: a.username }), a.is_me ? el("span", { class: "me-tag", text: "（你）" }) : null,
+        a.is_owner ? el("span", { class: "me-tag", text: "🔒 主帳號" }) : null,
         el("div", { class: "cell-sub", text: `ID：${a.id}` })),
       el("td", { text: a.is_admin ? "🛠 管理員" : "一般" }),
       el("td", { text: a.disabled ? "⛔ 已停用" : "✅ 啟用中" }),
@@ -1471,7 +1487,7 @@ async function loadAdmin() {
       el("td", { class: "num", text: String(a.questions) }),
       el("td", { class: "num", text: formatUsd(a.cost_usd) }),
       el("td", { text: dateTimeLabel(a.last_login_at) }),
-      el("td", {}, el("div", { class: "admin-actions" }, reset, toggle, role))));
+      el("td", {}, el("div", { class: "admin-actions" }, reset, toggle, role, remove))));
   }
   table.append(tbody);
   body.replaceChildren(tiles, el("div", { class: "table-scroll" }, table), el("p", { class: "hint", text: data.prices_note }));

@@ -111,8 +111,8 @@ def main() -> int:
                     print("    已更新。")
                     break
 
-    print("\n完成。Render 的 APP_ACCOUNTS 只會新增資料庫裡還沒有的帳號，"
-          "已搬過去的帳號以這裡設定的密碼登入。")
+    print("\n完成。資料庫已經有帳號，Render 的 APP_ACCOUNTS 不會再匯入；"
+          "請以這裡設定的密碼登入。")
     return 0
 
 

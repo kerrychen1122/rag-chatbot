@@ -36,7 +36,7 @@ Copy-Item .env.example .env
 
 | 變數 | 說明 |
 |---|---|
-| `APP_ACCOUNTS` | 登入帳號（必填）。每組為 `帳號代號\|帳號\|密碼`，以分號分隔，例如 `acct1\|admin\|你的密碼1;acct2\|admin\|你的密碼2`。帳號代號不要更改，各帳號的資料庫都記在它底下。多個帳號可以用同一個帳號名稱，以「帳號＋密碼」組合判斷是哪個帳號。**只在第一次啟動時匯入資料庫**（第一組成為管理員）；之後在管理後台改密碼、新增帳號，`.env` 只會再匯入代號尚未存在的帳號 |
+| `APP_ACCOUNTS` | 登入帳號（必填）。每組為 `帳號代號\|帳號\|密碼`，以分號分隔，例如 `acct1\|admin\|你的密碼1;acct2\|admin\|你的密碼2`。帳號代號不要更改，各帳號的資料庫都記在它底下。多個帳號可以用同一個帳號名稱，以「帳號＋密碼」組合判斷是哪個帳號。**只在第一次啟動（資料庫還沒有任何帳號）時匯入**；之後在管理後台新增、刪除帳號與改密碼，`.env` 不會再被讀取，刪掉的帳號重啟後也不會回來。第一組是🔒主帳號：永遠是管理員，不能被刪除、停用或取消管理員，密碼也只有主帳號自己能改 |
 | `DATABASE_URL` | 資料庫連線。留空＝本機 `data/app.db`（SQLite）。要改用正式或雲端資料庫時，填 SQLAlchemy 連線字串，例如 `postgresql+psycopg://使用者:密碼@主機:5432/資料庫名稱`，並另外安裝該資料庫的驅動（PostgreSQL 為 `pip install "psycopg[binary]"`），資料表會在啟動時自動建立 |
 | `SESSION_SECRET` | 一串很長的隨機字元，用來簽署登入狀態 |
 | `OPENAI_API_KEY` | OpenAI 金鑰。沒有填也能用資料庫問答，只是回答會直接列出段落原文，也沒有 AI 備援 |
@@ -112,7 +112,7 @@ Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供
    | 名稱 | 值 |
    |---|---|
    | `DATABASE_URL` | Neon 的連線網址 |
-   | `APP_ACCOUNTS` | 格式同 `.env.example`；請用新的強密碼（已搬移的帳號以搬移時設定的密碼為準） |
+   | `APP_ACCOUNTS` | 格式同 `.env.example`；請用新的強密碼。只在資料庫還沒有任何帳號時使用；已搬移資料的話以搬移時設定的密碼為準 |
    | `SESSION_SECRET` | 長隨機字串（`python -c "import secrets; print(secrets.token_hex(32))"`） |
    | `OPENAI_API_KEY` | 你的 OpenAI 金鑰 |
    | `OPENAI_MODEL` | `gpt-4o-mini` |

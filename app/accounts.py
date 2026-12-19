@@ -1,8 +1,12 @@
 """Accounts stored in the database (managed from the admin page).
 
-On first start the accounts in .env (APP_ACCOUNTS) are copied in, with hashed passwords;
-the first one becomes the administrator. After that, passwords are changed on the admin page,
-and .env is only read to add accounts whose id is not in the database yet."""
+On first start (empty accounts table) the accounts in .env (APP_ACCOUNTS) are copied in, with
+hashed passwords; the first one becomes the administrator and the protected owner account.
+After that, accounts are managed only on the admin page: .env is not read again, so a deleted
+account does not come back on restart.
+
+The owner account (the first id in APP_ACCOUNTS, "acct1" by default) can never be deleted,
+disabled or lose its admin role, and only the owner can change its password."""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ import secrets
 from datetime import datetime, timezone
 
 from sqlalchemy import Column, Integer, String, Table, func, select, update
+from sqlalchemy import delete as sa_delete
 
 from . import config
 from .knowledge import _lock, engine, metadata
@@ -59,23 +64,27 @@ def _verify(password: str, stored: str) -> bool:
     return hmac.compare_digest(check, digest)
 
 
+def owner_id() -> str:
+    """The protected account: the first one in APP_ACCOUNTS."""
+    return config.ACCOUNTS[0]["id"] if config.ACCOUNTS else "acct1"
+
+
 def init() -> None:
-    """Create the table; copy in .env accounts that are not there yet."""
+    """Create the table; on first start copy in the .env accounts. Make sure the owner stays an active admin."""
     metadata.create_all(engine(), tables=[accounts])
     with _lock, engine().begin() as conn:
-        have = set(conn.execute(select(accounts.c.id)).scalars())
-        first_start = not have
-        for i, acct in enumerate(config.ACCOUNTS):
-            if acct["id"] in have:
-                continue
-            conn.execute(accounts.insert().values(
-                id=acct["id"], username=acct["username"], password_hash=hash_password(acct["password"]),
-                is_admin=1 if first_start and i == 0 else 0, disabled=0, created_at=_now()))
-            log.info("已從 .env 匯入帳號 %s（%s）", acct["id"], acct["username"])
+        if not conn.execute(select(func.count()).select_from(accounts)).scalar():
+            for i, acct in enumerate(config.ACCOUNTS):
+                conn.execute(accounts.insert().values(
+                    id=acct["id"], username=acct["username"], password_hash=hash_password(acct["password"]),
+                    is_admin=1 if i == 0 else 0, disabled=0, created_at=_now()))
+                log.info("已從 .env 匯入帳號 %s（%s）", acct["id"], acct["username"])
+        conn.execute(update(accounts).where(accounts.c.id == owner_id()).values(is_admin=1, disabled=0))
 
 
 def _view(row) -> dict:
     return {"id": row["id"], "username": row["username"], "is_admin": bool(row["is_admin"]),
+            "is_owner": row["id"] == owner_id(),
             "disabled": bool(row["disabled"]), "created_at": row["created_at"], "last_login_at": row["last_login_at"]}
 
 
@@ -146,7 +155,9 @@ def create(username: str, password: str, is_admin: bool = False) -> dict:
     return get(new_id)
 
 
-def reset_password(account_id: str, password: str) -> dict:
+def reset_password(account_id: str, password: str, acting_id: str | None = None) -> dict:
+    if account_id == owner_id() and acting_id != account_id:
+        raise AccountError("主帳號的密碼只能由主帳號自己修改。")
     _check_password(password)
     with _lock, engine().begin() as conn:
         row = conn.execute(select(accounts).where(accounts.c.id == account_id)).mappings().first()
@@ -161,6 +172,8 @@ def reset_password(account_id: str, password: str) -> dict:
 def update_flags(account_id: str, acting_id: str, disabled: bool | None = None, is_admin: bool | None = None) -> dict:
     """Enable/disable an account or change its admin role. An admin cannot lock themselves out."""
     values = {}
+    if account_id == owner_id() and (disabled or is_admin is False):
+        raise AccountError("主帳號不能被停用或取消管理員權限。")
     if account_id == acting_id and (disabled or is_admin is False):
         raise AccountError("不能停用自己的帳號或取消自己的管理員權限。")
     if disabled is not None:
@@ -173,3 +186,34 @@ def update_flags(account_id: str, acting_id: str, disabled: bool | None = None, 
         if values:
             conn.execute(update(accounts).where(accounts.c.id == account_id).values(**values))
     return get(account_id)
+
+
+def delete(account_id: str, acting_id: str) -> None:
+    """Delete an account and everything it owns (knowledge bases, documents, chat rooms, records, usage)."""
+    from .chats import chat_rooms, conversations, messages
+    from .knowledge import chunks, documents, knowledge_bases, video_chunks, videos
+    from .usage import usage_events
+
+    if account_id == owner_id():
+        raise AccountError("主帳號不能刪除。")
+    if account_id == acting_id:
+        raise AccountError("不能刪除自己的帳號。")
+    with _lock, engine().begin() as conn:
+        if conn.execute(select(accounts.c.id).where(accounts.c.id == account_id)).scalar() is None:
+            raise AccountError("找不到這個帳號。")
+        kb_ids = select(knowledge_bases.c.id).where(knowledge_bases.c.account_id == account_id)
+        conv_ids = select(conversations.c.id).where(conversations.c.account_id == account_id)
+        for stmt in (
+            sa_delete(messages).where(messages.c.conversation_id.in_(conv_ids)),
+            sa_delete(conversations).where(conversations.c.account_id == account_id),
+            sa_delete(chat_rooms).where(chat_rooms.c.account_id == account_id),
+            sa_delete(chunks).where(chunks.c.kb_id.in_(kb_ids)),
+            sa_delete(video_chunks).where(video_chunks.c.kb_id.in_(kb_ids)),
+            sa_delete(documents).where(documents.c.kb_id.in_(kb_ids)),
+            sa_delete(videos).where(videos.c.kb_id.in_(kb_ids)),
+            sa_delete(knowledge_bases).where(knowledge_bases.c.account_id == account_id),
+            sa_delete(usage_events).where(usage_events.c.account_id == account_id),
+            sa_delete(accounts).where(accounts.c.id == account_id),
+        ):
+            conn.execute(stmt)
+    log.info("已刪除帳號 %s 及其所有資料", account_id)
