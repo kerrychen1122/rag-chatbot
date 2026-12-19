@@ -21,15 +21,15 @@ COPY app ./app
 COPY static ./static
 COPY run.py .
 
-# 不用 root 執行
+# 程式不用 root 執行：容器以 root 啟動，只用來把資料夾權限交給 appuser
+# （Render 等平台掛上的磁碟預設屬於 root），接著立刻降為 appuser 執行程式
 RUN useradd --uid 10001 --create-home appuser \
     && mkdir -p /app/data \
     && chown -R appuser:appuser /app/data
-USER appuser
 
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8765\")}/login', timeout=4)"
 
-CMD ["python", "run.py"]
+CMD ["sh", "-c", "if [ \"$(id -u)\" = 0 ]; then mkdir -p \"$DATA_DIR\" && chown -R appuser:appuser \"$DATA_DIR\" 2>/dev/null || true; exec setpriv --reuid=appuser --regid=appuser --init-groups python run.py; else exec python run.py; fi"]

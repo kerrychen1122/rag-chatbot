@@ -80,9 +80,37 @@ python run.py
 - **資料保存**：帳號、資料庫、文件與聊天紀錄都在 `data/app.db`，`compose.yaml` 把主機的 `data/` 資料夾掛進容器，所以 `down`、重建映像都不會遺失。搬到別台主機時，把 `data/` 資料夾一起複製過去即可（先 `docker compose down` 再複製）。
 - **備份**：停止容器後複製 `data/app.db`。
 - **換連接埠**：改 `compose.yaml` 中 `ports` 左邊的數字，例如 `"80:8765"`。
-- **Linux 主機的權限**：容器以 UID 10001 的一般使用者執行，第一次部署前請執行 `mkdir -p data && sudo chown -R 10001:10001 data`，否則無法寫入資料庫。Windows／Mac 的 Docker Desktop 不需要這一步。
+- **資料夾權限**：容器啟動時會自動把資料夾（`DATA_DIR`）的擁有者改成 UID 10001 的一般使用者，再以該使用者執行程式，Linux 主機與 Render 磁碟都不必手動 `chown`。
 - **放上網路要用 HTTPS**：瀏覽器只允許 `localhost` 或 HTTPS 網站使用麥克風，沒有 HTTPS 時「🎤 Chatbot」語音對話無法使用。可在前面加 Caddy／Nginx 反向代理並設定憑證，或使用會自動提供 HTTPS 的平台（如 Render，需另外加購永久磁碟掛在 `/app/data`）。
 - **只開放需要的埠**：雲端主機的防火牆只開 80／443（或 8765），不要開放其他埠。
+
+## 部署到 Render
+
+Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供 HTTPS 網址。
+
+1. 用 GitHub 帳號登入 <https://render.com>，按 **New → Web Service**，授權並選擇這個倉庫。
+2. 設定：
+   - **Language／Runtime**：Docker（偵測到 `Dockerfile` 會自動選好）
+   - **Branch**：`main`
+   - **Instance Type**：付費方案（最便宜的約每月 7 美元）。免費方案不能加永久磁碟，重啟後資料會全部消失。
+3. **Environment Variables**（自己在 Render 畫面上貼，不要寫進程式）：
+
+   | 名稱 | 值 |
+   |---|---|
+   | `APP_ACCOUNTS` | 格式同 `.env.example`；請用新的強密碼 |
+   | `SESSION_SECRET` | 長隨機字串（`python -c "import secrets; print(secrets.token_hex(32))"`） |
+   | `OPENAI_API_KEY` | 你的 OpenAI 金鑰 |
+   | `OPENAI_MODEL` | `gpt-4o-mini` |
+   | `PORT` | `8765` |
+
+4. **Advanced → Add Disk**：Mount Path 填 `/app/data`，大小 1 GB 即可（每 GB 每月約 0.25 美元）。
+5. **Health Check Path** 填 `/login`，按 **Create Web Service**，等建置完成後開啟 Render 給的 `https://….onrender.com` 網址。
+
+注意：
+
+- 掛了磁碟的服務每次部署會短暫中斷，也不能開多台執行個體。
+- 之後 `git push` 到 `main`，Render 會自動重新部署。
+- 想把本機的資料搬上去：Render 的磁碟只在服務執行時可存取，可用 Render 的 Shell 或 SSH 把 `data/app.db` 複製到 `/app/data/`，再重新啟動服務；不搬的話就是全新的空資料庫。
 
 ## 冒煙測試步驟
 
