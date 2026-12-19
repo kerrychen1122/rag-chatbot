@@ -22,7 +22,9 @@ COPY static ./static
 COPY run.py .
 
 # 程式不用 root 執行：容器以 root 啟動，只用來把資料夾權限交給 appuser
-# （Render 等平台掛上的磁碟預設屬於 root），接著立刻降為 appuser 執行程式
+# （Render 等平台掛上的磁碟預設屬於 root），接著立刻降為 appuser 執行程式。
+# HOME 也要換成 appuser 的，否則 PostgreSQL 驅動會去讀 /root/.postgresql 而被拒絕
+#（PostgreSQL 驅動 libpq 連 SSL 資料庫時，例如 Neon）
 RUN useradd --uid 10001 --create-home appuser \
     && mkdir -p /app/data \
     && chown -R appuser:appuser /app/data
@@ -32,4 +34,4 @@ EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8765\")}/login', timeout=4)"
 
-CMD ["sh", "-c", "if [ \"$(id -u)\" = 0 ]; then mkdir -p \"$DATA_DIR\" && chown -R appuser:appuser \"$DATA_DIR\" 2>/dev/null || true; exec setpriv --reuid=appuser --regid=appuser --init-groups python run.py; else exec python run.py; fi"]
+CMD ["sh", "-c", "if [ \"$(id -u)\" = 0 ]; then mkdir -p \"$DATA_DIR\" && chown -R appuser:appuser \"$DATA_DIR\" 2>/dev/null || true; HOME=/home/appuser exec setpriv --reuid=appuser --regid=appuser --init-groups python run.py; else exec python run.py; fi"]
