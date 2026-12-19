@@ -326,7 +326,7 @@ def search(account_id: str, query: str, limit: int = 40) -> list[dict]:
             select(messages.c.id, messages.c.role, messages.c.content, messages.c.created_at,
                    conversations.c.id.label("conversation_id"), conversations.c.room, conversations.c.day)
             .join(conversations, conversations.c.id == messages.c.conversation_id)
-            .where(conversations.c.account_id == account_id, messages.c.content.like(pattern, escape="\\"))
+            .where(conversations.c.account_id == account_id, messages.c.content.ilike(pattern, escape="\\"))
             .order_by(messages.c.id.desc()).limit(limit)
         ).mappings().all()
     results = []

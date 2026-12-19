@@ -86,31 +86,45 @@ python run.py
 
 ## 部署到 Render
 
-Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供 HTTPS 網址。
+Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供 HTTPS 網址。免費方案的容器檔案會在休眠或重新部署後清空，所以資料改存到 Neon 的免費 PostgreSQL，網站與資料庫都不用錢。
 
-1. 用 GitHub 帳號登入 <https://render.com>，按 **New → Web Service**，授權並選擇這個倉庫。
-2. 設定：
-   - **Language／Runtime**：Docker（偵測到 `Dockerfile` 會自動選好）
-   - **Branch**：`main`
-   - **Instance Type**：付費方案（最便宜的約每月 7 美元）。免費方案不能加永久磁碟，重啟後資料會全部消失。
+### 1. 建立 Neon 資料庫
+
+1. 到 <https://neon.tech> 註冊並建立專案（Region 選離 Render 近的，例如 Singapore）。
+2. 在專案的 **Connect** 複製連線網址（`postgresql://…?sslmode=require`）。這串網址含密碼，只貼在 Render 與搬移工具裡，不要提交到 git。
+
+### 2.（可選）把本機資料搬到 Neon
+
+在專案資料夾執行，依提示貼上連線網址，並為每個帳號設定新的強密碼（輸入時不會顯示）：
+
+```powershell
+.venv\Scripts\python.exe tools\migrate_to_postgres.py
+```
+
+會複製帳號、資料庫、文件（含原始檔與向量）、聊天室、聊天紀錄與用量紀錄。目標資料庫已有資料時會停止，避免重複匯入。不搬的話，Render 第一次啟動會依 `APP_ACCOUNTS` 建立帳號，其他都是空的。
+
+### 3. 建立 Render 網站
+
+1. 用 GitHub 帳號登入 <https://render.com>，按 **New → Web Service**，選這個倉庫。
+2. 設定：**Language** 選 Docker、**Branch** 選 `main`、**Region** 選 Singapore、**Instance Type** 選 Free。
 3. **Environment Variables**（自己在 Render 畫面上貼，不要寫進程式）：
 
    | 名稱 | 值 |
    |---|---|
-   | `APP_ACCOUNTS` | 格式同 `.env.example`；請用新的強密碼 |
+   | `DATABASE_URL` | Neon 的連線網址 |
+   | `APP_ACCOUNTS` | 格式同 `.env.example`；請用新的強密碼（已搬移的帳號以搬移時設定的密碼為準） |
    | `SESSION_SECRET` | 長隨機字串（`python -c "import secrets; print(secrets.token_hex(32))"`） |
    | `OPENAI_API_KEY` | 你的 OpenAI 金鑰 |
    | `OPENAI_MODEL` | `gpt-4o-mini` |
    | `PORT` | `8765` |
 
-4. **Advanced → Add Disk**：Mount Path 填 `/app/data`，大小 1 GB 即可（每 GB 每月約 0.25 美元）。
-5. **Health Check Path** 填 `/login`，按 **Create Web Service**，等建置完成後開啟 Render 給的 `https://….onrender.com` 網址。
+4. **Health Check Path** 填 `/login`，按 **Deploy Web Service**，建置完成後開啟 `https://….onrender.com`。
 
 注意：
 
-- 掛了磁碟的服務每次部署會短暫中斷，也不能開多台執行個體。
-- 之後 `git push` 到 `main`，Render 會自動重新部署。
-- 想把本機的資料搬上去：Render 的磁碟只在服務執行時可存取，可用 Render 的 Shell 或 SSH 把 `data/app.db` 複製到 `/app/data/`，再重新啟動服務；不搬的話就是全新的空資料庫。
+- 免費網站閒置約 15 分鐘會休眠，下次開啟要等 30～60 秒喚醒；展示前先自己開一次。
+- 之後 `git push` 到 `main`，Render 會自動重新部署，資料都在 Neon，不會遺失。
+- 想用付費方案加永久磁碟也可以：不設 `DATABASE_URL`，改在 **Advanced → Add Disk** 掛在 `/app/data`。
 
 ## 冒煙測試步驟
 

@@ -114,6 +114,10 @@ def engine():
     global _engine
     if _engine is None:
         url = config.DATABASE_URL
+        # Neon / Render / Supabase hand out "postgres://" or "postgresql://" URLs: use the psycopg (v3) driver
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                url = "postgresql+psycopg://" + url[len(prefix):]
         kwargs = {"pool_pre_ping": True}
         if url.startswith("sqlite"):
             config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -407,6 +411,9 @@ def _embed_or_none(texts: list[str], meter=None) -> list[bytes | None]:
 def add_document(account_id: str, kb_id, file_name: str, data: bytes, meter=None) -> dict:
     """Validate, extract, chunk and store a document. Same name in the same KB replaces it."""
     file_name = Path(file_name or "").name
+    if len(file_name) > 255:  # the column holds 255 characters: keep the extension
+        suffix = Path(file_name).suffix[:20]
+        file_name = file_name[:255 - len(suffix)] + suffix
     if not file_name:
         raise UploadError("請選擇檔案。")
     file_type = Path(file_name).suffix.lower()
