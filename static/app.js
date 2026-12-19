@@ -1,7 +1,7 @@
 "use strict";
 
 const state = {
-  kbs: [], rooms: [], chatMode: false, maxKbs: 3, docs: [], videos: [], managing: null,
+  kbs: [], rooms: [], chatMode: false, maxKbs: 3, maxRooms: 4, docs: [], videos: [], managing: null,
   room: null, day: null, conversations: [], streaming: false, ready: false,
 };
 const $ = (id) => document.getElementById(id);
@@ -434,8 +434,19 @@ async function loadRooms() {
   }
   resolveRoom();
   renderRoomList();
+  updateRoomCreateState();
   updateAskState();
   if (state.ready && state.day) updateChatHead();
+}
+
+// At most state.maxRooms chat rooms per account: lock the create form when the limit is reached.
+function updateRoomCreateState() {
+  const full = state.rooms.length >= state.maxRooms;
+  $("room-name").disabled = full;
+  $("room-create-btn").disabled = full;
+  $("room-name").placeholder = full
+    ? `已達上限 ${state.maxRooms} 個聊天室`
+    : `新聊天室名稱（${state.rooms.length}/${state.maxRooms}）`;
 }
 
 function setRoomStatus(text, cls = "") {
@@ -552,13 +563,13 @@ $("room-create-form").addEventListener("submit", async (event) => {
   const btn = $("room-create-btn");
   btn.disabled = true;
   try {
-    // A new room starts with every knowledge base ticked; untick the ones you don't want.
+    // A new room starts with no knowledge base ticked; tick the ones to search below it.
     const room = await api("/api/rooms", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, kb_ids: state.kbs.map((kb) => kb.id) }),
+      body: JSON.stringify({ name, kb_ids: [] }),
     });
     input.value = "";
-    setRoomStatus(`已新增聊天室「${room.name}」，可以在底下勾選要查詢的資料庫。`, "msg-success");
+    setRoomStatus(`已新增聊天室「${room.name}」，請在底下勾選要查詢的資料庫。`, "msg-success");
     state.room = room.key;
     localStorage.setItem("chat-room", room.key);
     state.day = null;
@@ -568,6 +579,7 @@ $("room-create-form").addEventListener("submit", async (event) => {
     setRoomStatus(`新增失敗：${err.message}`, "msg-error");
   } finally {
     btn.disabled = false;
+    updateRoomCreateState();
   }
 });
 
@@ -1694,6 +1706,7 @@ $("logout-btn").addEventListener("click", async () => {
     $("user-name").textContent = me.user ? `👤 ${me.user}` : "";
     $("ai-status").textContent = me.ai_available ? "AI：已連線設定" : "AI：未設定金鑰";
     state.maxKbs = me.max_kbs || 3;
+    state.maxRooms = me.max_rooms || 4;
     $("admin-btn").hidden = !me.is_admin;
     await refreshAll();
     state.ready = true;

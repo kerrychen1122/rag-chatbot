@@ -140,6 +140,7 @@ def me(request: Request):
         "ai_available": llm.available(),
         "default_threshold": config.RELEVANCE_THRESHOLD,
         "max_kbs": config.MAX_KBS_PER_ACCOUNT,
+        "max_rooms": chats.MAX_ROOMS_PER_ACCOUNT,
         "is_admin": bool((accounts.get(request.session.get("account")) or {}).get("is_admin")),
     }
 

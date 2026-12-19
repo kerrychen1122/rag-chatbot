@@ -12,7 +12,7 @@ from sqlalchemy import Column, ForeignKey, Integer, String, Table, Text, delete,
 
 from .knowledge import _lock, engine, knowledge_bases, metadata
 
-MAX_ROOMS_PER_ACCOUNT = 20
+MAX_ROOMS_PER_ACCOUNT = 4
 MAX_DAYS_PER_ROOM = 90  # older daily records are removed
 TAIPEI = timezone(timedelta(hours=8))
 HISTORY_MESSAGES = 40  # the AI remembers the last 20 question/answer pairs
