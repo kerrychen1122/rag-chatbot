@@ -87,7 +87,17 @@ app.add_middleware(
     https_only=False,
 )
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+class RevalidatingStaticFiles(StaticFiles):
+    """Browsers must check for a newer app.js / app.css on every load (a 304 when unchanged),
+    so after an update nobody runs new JavaScript against an old cached stylesheet."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", RevalidatingStaticFiles(directory=STATIC_DIR), name="static")
 
 
 # ---------- pages ----------

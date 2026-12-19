@@ -364,3 +364,10 @@ dialog.usage-dialog { width: min(980px, calc(100vw - 32px)); max-width: none; ma
 .room-tools { display: flex; gap: 14px; margin-top: 8px; }
 .link-danger { color: var(--color-error, #b91c1c); }
 .kb-welcome-list { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+
+/* Suggested questions: one row at the top of an empty chat */
+.suggest-wrap { width: 100%; }
+.suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 2px 8px; }
+.suggest-title { flex: none; font-size: .875rem; color: var(--color-muted); white-space: nowrap; }
+.suggest-btn { flex: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.suggest-loading { font-size: .875rem; color: var(--color-muted); }

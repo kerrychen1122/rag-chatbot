@@ -713,62 +713,40 @@ async function openDay_(day, highlightId = null) {
   }
 }
 
-// ---------- KB overview: shown when today's record of a KB room is still empty ----------
+// ---------- Suggested questions: one row at the top while today's record is still empty ----------
 
-async function showWelcome(refresh = false) {
+const MAX_SUGGESTIONS = 5;
+
+async function showWelcome() {
   const kbs = searchedKbIds().map((id) => state.kbs.find((k) => k.id === id)).filter((kb) => kb.count);
   if (!kbs.length) return showEmptyChat(emptyText());
   const room = state.room;
   const day = state.day;
-  const wrap = el("div", { id: "empty-chat", class: "kb-welcome-list" });
+  const row = el("div", { class: "suggest-row" }, el("span", { class: "suggest-loading", text: "正在準備建議問題…" }));
+  const wrap = el("div", { id: "empty-chat", class: "suggest-wrap" }, row);
   $("messages").replaceChildren(wrap);
-  for (const kb of kbs) {
-    const box = el("div", { class: "kb-welcome" },
-      el("div", { class: "kb-welcome-title", text: `📚 關於「${kb.name}」資料庫` }),
-      el("p", { class: "kb-welcome-summary", text: refresh ? "AI 正在重新閱讀資料庫內容…" : "AI 正在整理這個資料庫的重點…" }));
-    wrap.append(box);
-    fillWelcome(box, kb, refresh, room, day);
-  }
-}
 
-async function fillWelcome(box, kb, refresh, room, day) {
-  let data;
-  try {
-    data = await api(`/api/kbs/${kb.id}/overview${refresh ? "?refresh=1" : ""}`);
-  } catch (err) {
-    data = { status: "error", summary: "", questions: [] };
-  }
-  if (state.room !== room || state.day !== day || !document.body.contains(box)) return;
-  box.replaceChildren(el("div", { class: "kb-welcome-title", text: `📚 關於「${kb.name}」資料庫` }));
-  if (data.summary) {
-    box.append(el("p", { class: "kb-welcome-summary", text: data.summary }));
-  } else {
-    box.append(el("p", { class: "kb-welcome-summary", text: data.status === "unavailable"
-      ? "設定 OpenAI 金鑰後，這裡會顯示 AI 整理的資料庫摘要與推薦問題。"
-      : "暫時無法產生摘要，請稍後再試。" }));
-  }
-  if (data.questions && data.questions.length) {
-    box.append(el("div", { class: "followups-title", text: "可以試著問：" }));
-    const list = el("div", { class: "kb-welcome-questions" });
-    for (const q of data.questions) {
-      const btn = el("button", { class: "followup-btn", type: "button", text: q });
-      btn.addEventListener("click", () => {
-        if (state.streaming || $("question").disabled) return;
-        $("question").value = q;
-        $("ask-form").requestSubmit();
-      });
-      list.append(btn);
+  // The AI-made questions of every ticked KB (cached on the server), taken in turn so each KB is represented.
+  const lists = await Promise.all(kbs.map((kb) => api(`/api/kbs/${kb.id}/overview`)
+    .then((data) => data.questions || []).catch(() => [])));
+  if (state.room !== room || state.day !== day || !document.body.contains(wrap)) return;
+  const picked = [];
+  for (let i = 0; picked.length < MAX_SUGGESTIONS && lists.some((l) => i < l.length); i++) {
+    for (const list of lists) {
+      if (i < list.length && picked.length < MAX_SUGGESTIONS && !picked.includes(list[i])) picked.push(list[i]);
     }
-    box.append(list);
   }
-  if (data.status !== "unavailable") {
-    const again = el("button", { class: "link-btn", type: "button", text: "🔄 重新產生摘要" });
-    again.addEventListener("click", () => {
-      box.querySelector(".kb-welcome-summary").textContent = "AI 正在重新閱讀資料庫內容…";
-      fillWelcome(box, kb, true, state.room, state.day);
+  if (!picked.length) return showEmptyChat(emptyText());
+
+  row.replaceChildren(el("span", { class: "suggest-title", text: "💡 試著問" }));
+  for (const q of picked) {
+    const btn = el("button", { class: "followup-btn suggest-btn", type: "button", text: q, title: q });
+    btn.addEventListener("click", () => {
+      if (state.streaming || $("question").disabled) return;
+      $("question").value = q;
+      $("ask-form").requestSubmit();
     });
-    box.append(el("div", { class: "kb-welcome-foot" },
-      el("span", { text: "摘要與問題由 AI 依資料庫內容自動產生，文件或影片有變動時會自動更新。" }), again));
+    row.append(btn);
   }
 }
 $("day-today").addEventListener("click", () => {
