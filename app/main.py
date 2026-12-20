@@ -328,6 +328,14 @@ def add_video_transcript(body: TranscriptBody, request: Request):
         meter.flush()
 
 
+@app.get("/api/videos/{row_id}/transcript")
+def video_transcript(row_id: int, request: Request):
+    transcript = knowledge.video_transcript(_account(request), row_id)
+    if transcript is None:
+        return JSONResponse({"error": "找不到這部影片，可能已被刪除。"}, status_code=404)
+    return transcript
+
+
 @app.delete("/api/videos/{row_id}")
 def delete_video(row_id: int, request: Request):
     try:

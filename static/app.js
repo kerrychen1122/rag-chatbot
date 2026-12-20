@@ -381,7 +381,10 @@ function renderKbManager() {
           setStatus("video-status", `刪除失敗：${err.message}`, "msg-error");
         }
       }));
-    videoList.append(el("li", {}, el("span", { class: "item-main" }, link, el("span", { class: "item-sub", text: sub })), del));
+    const view = el("button", { class: "btn btn-secondary", type: "button", text: "逐字稿", "aria-label": `看影片 ${video.title} 的逐字稿` });
+    view.addEventListener("click", () => openTranscript(video));
+    videoList.append(el("li", {}, el("span", { class: "item-main" }, link, el("span", { class: "item-sub", text: sub })),
+      el("span", { class: "item-actions" }, view, del)));
   }
 }
 
@@ -478,6 +481,44 @@ $("video-form").addEventListener("submit", async (event) => {
     btn.disabled = false;
     input.disabled = false;
   }
+});
+
+// The video's transcript as stored (subtitles or AI transcription); each time opens YouTube there.
+let transcriptText = "";
+
+async function openTranscript(video) {
+  const body = $("transcript-body");
+  $("transcript-title").textContent = `逐字稿：${video.title}`;
+  $("transcript-meta").textContent = "";
+  body.replaceChildren(el("p", { class: "doc-empty", text: "載入中…" }));
+  transcriptText = "";
+  $("transcript-copy").disabled = true;
+  $("transcript-dialog").showModal();
+  try {
+    const data = await api(`/api/videos/${video.id}/transcript`);
+    $("transcript-meta").textContent = `來源：${data.language || "未知"}・共 ${data.passages.length} 段・點時間可從該處播放`;
+    body.replaceChildren(...data.passages.map((p) => el("p", {},
+      el("a", { class: "transcript-time", href: `${data.url}&t=${p.start}s`, target: "_blank",
+                rel: "noopener noreferrer", text: formatTime(p.start), "aria-label": `從 ${formatTime(p.start)} 開始播放` }),
+      el("span", { text: p.text }))));
+    if (!data.passages.length) body.replaceChildren(el("p", { class: "doc-empty", text: "這部影片沒有逐字稿內容。" }));
+    transcriptText = data.passages.map((p) => `[${formatTime(p.start)}] ${p.text}`).join("\n\n");
+    $("transcript-copy").disabled = !transcriptText;
+  } catch (err) {
+    body.replaceChildren(el("p", { class: "msg-error", text: `讀取逐字稿失敗：${err.message}` }));
+  }
+}
+
+$("transcript-close").addEventListener("click", () => $("transcript-dialog").close());
+$("transcript-copy").addEventListener("click", async () => {
+  const btn = $("transcript-copy");
+  try {
+    await navigator.clipboard.writeText(transcriptText);
+    btn.textContent = "已複製";
+  } catch {
+    btn.textContent = "複製失敗";
+  }
+  setTimeout(() => { btn.textContent = "複製全文"; }, 1500);
 });
 
 // ---------- chat rooms & daily records ----------

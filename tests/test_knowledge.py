@@ -337,6 +337,32 @@ def test_youtube_errors_become_friendly_messages(monkeypatch, error_name, kind, 
         youtube.fetch_transcript("dQw4w9WgXcQ")
 
 
+def test_video_transcript_reads_each_line_once(monkeypatch):
+    monkeypatch.setattr(knowledge, "CHUNK_SIZE", 12)
+    kb = add_kb("acct1", "哺乳")
+    lines = [(0, "第一句話說明"), (5, "第二句話說明"), (10, "第三句話說明"), (15, "第四句")]
+    video = knowledge.add_video("acct1", kb["id"], "lGk9YSKhf3M", transcript=("AI 逐字稿", lines), title="抱法")
+    transcript = knowledge.video_transcript("acct1", video["id"])
+    assert transcript["title"] == "抱法" and transcript["language"] == "AI 逐字稿"
+    assert transcript["url"].endswith("lGk9YSKhf3M")
+    text = " ".join(p["text"] for p in transcript["passages"])
+    assert text == "第一句話說明 第二句話說明 第三句話說明 第四句"  # the overlapping lines are not repeated
+    assert [p["start"] for p in transcript["passages"]] == [0, 5, 10]
+    assert knowledge.video_transcript("acct2", video["id"]) is None
+    assert knowledge.video_transcript("acct1", 999) is None
+
+
+@pytest.mark.parametrize("previous, text_, expected", [
+    ("甲 乙", "乙 丙", "丙"),
+    ("甲 乙", "乙", ""),
+    ("甲 乙", "丙 丁", "丙 丁"),
+    ("甲乙", "乙 丙", "乙 丙"),  # "乙" is not a whole line of the previous passage
+    ("", "甲", "甲"),
+])
+def test_drop_overlap(previous, text_, expected):
+    assert knowledge._drop_overlap(previous, text_) == expected
+
+
 # ---------- transcripts sent by the import tool ----------
 
 def test_add_video_from_a_sent_transcript(monkeypatch):

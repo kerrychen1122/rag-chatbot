@@ -127,6 +127,16 @@ def test_video_transcript_upload(alice_client, admin_client):
     assert alice_client.post("/api/videos/transcript", json={**body, "lines": [["x", "y"]]}).status_code == 422
 
 
+def test_read_video_transcript(alice_client, admin_client):
+    kb = add_kb("acct2", "哺乳")
+    video = alice_client.post("/api/videos/transcript", json={
+        "kb_id": kb["id"], "url": "lGk9YSKhf3M", "title": "橄欖球式", "lines": [[0, "抱法說明"]]}).json()
+    transcript = alice_client.get(f"/api/videos/{video['id']}/transcript").json()
+    assert transcript["passages"] == [{"start": 0, "text": "抱法說明"}]
+    assert admin_client.get(f"/api/videos/{video['id']}/transcript").status_code == 404  # someone else's video
+    assert alice_client.get("/api/videos/999/transcript").status_code == 404
+
+
 def test_video_transcript_upload_needs_login(client):
     assert client.post("/api/videos/transcript", json={"kb_id": 1, "lines": [[0, "a"]]}).status_code == 401
 

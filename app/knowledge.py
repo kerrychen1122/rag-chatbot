@@ -608,6 +608,40 @@ def list_videos(account_id: str) -> list[dict]:
     return [{**row, "url": youtube.watch_url(row["video_id"])} for row in rows]
 
 
+def _drop_overlap(previous: str, text_: str) -> str:
+    """A passage starts with the last subtitle line of the one before (see _split_transcript): cut it off so
+    the transcript reads once. Only a whole line is cut: the overlap ends where the next line starts (a space)."""
+    for size in range(min(len(previous), len(text_)), 0, -1):
+        head = text_[:size]
+        if (size == len(text_) or text_[size] == " ") and previous.endswith(head) \
+                and (size == len(previous) or previous[-size - 1] == " "):
+            return text_[size:].strip()
+    return text_
+
+
+def video_transcript(account_id: str, row_id: int) -> dict | None:
+    """The video's whole transcript as stored, in time order: [{start, text}], each passage once."""
+    with engine().connect() as conn:
+        video = conn.execute(
+            select(videos).join(knowledge_bases, knowledge_bases.c.id == videos.c.kb_id)
+            .where(videos.c.id == row_id, knowledge_bases.c.account_id == account_id)
+        ).mappings().first()
+        if video is None:
+            return None
+        rows = conn.execute(
+            select(video_chunks.c.start_seconds, video_chunks.c.text)
+            .where(video_chunks.c.video_row_id == row_id).order_by(video_chunks.c.id)
+        ).all()
+    passages, previous = [], ""
+    for start, text_ in rows:
+        rest = _drop_overlap(previous, text_)
+        previous = text_
+        if rest:
+            passages.append({"start": int(start), "text": rest})
+    return {"id": video["id"], "title": video["title"], "language": video["language"],
+            "url": youtube.watch_url(video["video_id"]), "passages": passages}
+
+
 def delete_video(account_id: str, row_id: int) -> bool:
     with _lock, engine().begin() as conn:
         owned = conn.execute(
