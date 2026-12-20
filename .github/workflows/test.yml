@@ -34,7 +34,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
           cache: pip
@@ -61,7 +61,7 @@ jobs:
           docker run -d --name app -p 8765:8765 \
             -e 'APP_ACCOUNTS=acct1|smoke|smoke-pass-1' -e SESSION_SECRET=ci-only-secret \
             -e APP_VERSION=${{ github.sha }} rag-chatbot:ci
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Smoke test
@@ -91,7 +91,7 @@ jobs:
       - name: Secrets in git history (gitleaks)
         run: |
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --no-banner --redact --verbose
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Known vulnerabilities in dependencies (pip-audit)
@@ -117,7 +117,7 @@ jobs:
             exit 0
           fi
           curl --fail --silent --show-error --output /dev/null -X POST "$HOOK"
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: steps.trigger.outputs.skipped != 'true'
         with:
           python-version: "3.14"
