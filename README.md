@@ -182,6 +182,8 @@ pytest --cov
 - 不需要 `.env`、OpenAI 金鑰或網路：測試會用暫存的 SQLite 資料庫與兩個測試帳號，OpenAI、YouTube、天氣服務都以替身取代（`tests/fakes.py`）。
 - 覆蓋率低於 80% 時 `pytest --cov` 會失敗。
 - 想用 PostgreSQL 跑同一套測試：設定 `TEST_DATABASE_URL` 指向一個**空的、可以丟棄的**資料庫（每個測試前會清空所有資料表，絕對不要指向 Neon 正式資料庫）。
+- 確認測試真的有效：故意把三處程式改壞（拿掉登入檢查、拿掉帳號隔離、讓「關閉 AI 備援」失效），三次都有測試失敗。
+- Docker 映像的冒煙測試可在本機手動跑：`python tools/smoke_test.py http://127.0.0.1:8765`（加 `--login` 會再用 `SMOKE_USERNAME`／`SMOKE_PASSWORD` 測登入流程）。
 
 | 檔案 | 測什麼 |
 |---|---|
@@ -190,7 +192,7 @@ pytest --cov
 | `test_knowledge.py` | 資料庫上限、各種檔案匯入與拒絕、混合檢索、帳號隔離、摘要、影片 |
 | `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
-| `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號 |
+| `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
 | `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰 |
 
 ## CI/CD
@@ -202,7 +204,17 @@ pytest --cov
 | test (sqlite) / test (postgres) | ruff lint，再用 SQLite 與 PostgreSQL 17 各跑一次全部測試（覆蓋率下限 80%） |
 | docker image smoke test | 建置 Docker 映像、啟動容器，用 `tools/smoke_test.py` 檢查登入頁、登入保護、靜態檔與登入流程；並確認不是以 root 執行、健康檢查通過 |
 | security scans | gitleaks 掃描整個 git 歷史有沒有金鑰；pip-audit 檢查套件已知漏洞 |
-| deploy to Render | 只在 push 到 `main` 且以上全部通過時執行：觸發 Render 部署，等到新版本上線（比對回應標頭 `X-App-Version` 是否為這次的 commit），再對線上網站跑冒煙測試 |
+| deploy to Render | 只在 `main` 上（push，或在 Actions 頁按 **Run workflow** 手動執行）且以上全部通過時執行：觸發 Render 部署，等到新版本上線（比對回應標頭 `X-App-Version` 是否為這次的 commit），再對線上網站跑冒煙測試 |
+
+```
+push 到 main ─┬─ 測試 · SQLite ──────┐
+              ├─ 測試 · PostgreSQL ──┤
+              ├─ Docker 冒煙測試 ────┼─ 全部通過 → 部署到 Render → 等新版本上線 → 線上冒煙測試
+              └─ 資安掃描 ───────────┘
+                 任一項失敗：GitHub 標成紅燈，不會部署，線上維持原本的版本
+```
+
+`X-App-Version` 取自 `APP_VERSION` 環境變數，沒設定時用 Render 自動提供的 `RENDER_GIT_COMMIT`（前 12 碼）；兩者都沒有時不送這個標頭。
 
 另外 Dependabot（`.github/dependabot.yml`）每週檢查 Python 套件、GitHub Actions 與 Docker 基底映像的更新並開 PR。
 
@@ -232,10 +244,10 @@ pytest --cov
 ## 運作方式
 
 1. **上傳**：系統擷取文件文字（PDF 依頁擷取），切成約 500 字、彼此重疊的段落，存進資料庫（預設為本機 SQLite `data/app.db`，可用 `DATABASE_URL` 換成其他資料庫）。每一筆資料都記錄屬於哪個帳號，查詢時只會讀取登入帳號自己的資料。
-2. **檢索**：在本機計算相關度，中英文都適用，不需要下載模型，也不呼叫外部服務。
-   - 先去掉問題中的贅詞（例如「什麼」、「哪些」），再把中文切成兩字一組的詞。
-   - 相關度＝這些關鍵詞在段落中出現的比例（0～1）。
-   - 相關度相同時，以字元 n-gram 的 TF-IDF 相似度排序。
+2. **檢索**（混合檢索，詳見技術文件）：
+   - 追問時先請 AI 把問題改寫成完整的問題與關鍵字，原問題與改寫後的問題各搜尋一次再合併。
+   - 相關度＝0.5 × 關鍵詞分數＋0.5 × 語意分數。關鍵詞分數是問題的關鍵詞（中文切成兩字一組）在段落中出現的比例；語意分數是 OpenAI 向量的餘弦相似度，把 0.20～0.60 換算成 0～1。沒有金鑰時只用關鍵詞。
+   - 取前 10 段候選，請 AI 依「能不能回答問題」打 0～10 分重新排序，最好的 4 段交給 AI 回答。
 3. **判斷**：
    - 最相關的段落達到門檻時，產生「資料庫回答」：
      - 有 OpenAI 金鑰時，請 AI 只根據這些段落整理回答。
@@ -250,12 +262,20 @@ pytest --cov
 ```
 app/
   config.py      設定（全部從環境變數 / .env 讀取）
+  accounts.py    帳號、密碼雜湊、登入
   knowledge.py   知識庫：匯入、切段、索引、檢索、刪除
-  llm.py         OpenAI 連線（逾時、錯誤分類）
+  llm.py         OpenAI 連線（逾時、錯誤分類、改寫、重新排序）
   qa.py          問答流程：門檻判斷、資料庫回答 / AI 備援
+  chats.py       聊天室與對話紀錄
+  usage.py       OpenAI 用量統計
+  youtube.py     YouTube 字幕匯入
+  weather.py     天氣查詢工具
+  requestlog.py  請求編號、伺服器紀錄、版本標頭
   main.py        FastAPI：頁面、API、登入保護
 static/          前端（login.html、index.html、app.js、app.css）
 tests/           pytest 測試（OpenAI 以 fakes.py 取代）
+tools/           smoke_test.py（冒煙測試）、migrate_to_postgres.py
+.github/         GitHub Actions（test.yml）與 Dependabot 設定
 run.py           一個指令啟動
 data/            執行後產生的本機資料庫（不進版本控制）
 ```
