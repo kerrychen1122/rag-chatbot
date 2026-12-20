@@ -301,6 +301,33 @@ def add_video(body: VideoBody, request: Request):
         meter.flush()
 
 
+class TranscriptBody(BaseModel):
+    kb_id: int
+    url: str = ""
+    title: str = ""
+    language: str = ""
+    duration: float | None = None  # seconds, when the tool knows it (a transcript's last line starts earlier)
+    lines: list[tuple[float, str]] = []
+
+
+@app.post("/api/videos/transcript")
+def add_video_transcript(body: TranscriptBody, request: Request):
+    """For tools/import_video.py: YouTube blocks cloud servers, so the subtitles are read (or the audio is
+    transcribed) on the user's own computer and sent here. Stored exactly like a video read by the server."""
+    meter = usage.Meter(_account(request))
+    try:
+        return knowledge.add_video(_account(request), body.kb_id, body.url, meter,
+                                   transcript=(body.language, body.lines), title=body.title,
+                                   duration=body.duration)
+    except (knowledge.UploadError, youtube.VideoError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("add video transcript failed")
+        return JSONResponse({"error": "加入影片時發生錯誤，請再試一次。"}, status_code=500)
+    finally:
+        meter.flush()
+
+
 @app.delete("/api/videos/{row_id}")
 def delete_video(row_id: int, request: Request):
     try:

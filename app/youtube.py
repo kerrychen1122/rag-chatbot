@@ -25,6 +25,21 @@ class VideoError(Exception):
     """A user-facing reason why a video could not be added."""
 
 
+class NoSubtitles(VideoError):
+    """The video has no (usable) subtitles: the import tool can transcribe its audio instead."""
+
+
+class Blocked(VideoError):
+    """YouTube refused the request: it blocks most cloud servers' addresses."""
+
+
+BLOCKED_MESSAGE = ("YouTube 封鎖了這台伺服器讀取字幕（雲端主機的 IP 大多會被 YouTube 擋）。"
+                   "請改用本機匯入工具：在你的電腦執行 python tools/import_video.py <影片網址> --kb <資料庫名稱>"
+                   "（說明見 README「從你的電腦加入 YouTube 影片」）。")
+_USE_TOOL = "可改用本機匯入工具 tools/import_video.py，由 AI 聽音訊轉成逐字稿後加入（說明見 README）。"
+NO_SUBTITLES_MESSAGE = "這部影片沒有任何字幕，網站無法直接加入。" + _USE_TOOL
+
+
 def parse_video_id(url: str) -> str:
     """Accept watch / youtu.be / shorts / embed / live links, or a bare 11-character video id."""
     url = (url or "").strip()
@@ -78,20 +93,20 @@ def fetch_transcript(video_id: str) -> tuple[str, list[tuple[float, str]]]:
         except NoTranscriptFound:
             transcript = next(iter(available), None)
             if transcript is None:
-                raise VideoError("這部影片沒有任何字幕，無法加入資料庫（系統是靠字幕來搜尋影片內容）。")
+                raise NoSubtitles(NO_SUBTITLES_MESSAGE)
         fetched = transcript.fetch()
     except VideoError:
         raise
     except TranscriptsDisabled as exc:
-        raise VideoError("這部影片關閉了字幕，無法加入資料庫（系統是靠字幕來搜尋影片內容）。") from exc
+        raise NoSubtitles("這部影片關閉了字幕，網站無法直接加入。" + _USE_TOOL) from exc
     except NoTranscriptFound as exc:
-        raise VideoError("這部影片沒有任何字幕，無法加入資料庫（系統是靠字幕來搜尋影片內容）。") from exc
+        raise NoSubtitles(NO_SUBTITLES_MESSAGE) from exc
     except (VideoUnavailable, InvalidVideoId) as exc:
         raise VideoError("找不到這部影片，可能已被刪除、設為私人，或網址有誤。") from exc
     except (AgeRestricted, VideoUnplayable) as exc:
         raise VideoError("這部影片有年齡或播放限制，無法讀取字幕。") from exc
     except (IpBlocked, RequestBlocked) as exc:
-        raise VideoError("YouTube 暫時拒絕讀取字幕（連線被擋），請稍後再試。") from exc
+        raise Blocked(BLOCKED_MESSAGE) from exc
     except YouTubeTranscriptApiException as exc:
         log.warning("transcript failed for %s: %s", video_id, exc)
         raise VideoError("讀取影片字幕失敗，請稍後再試。") from exc
@@ -105,6 +120,6 @@ def fetch_transcript(video_id: str) -> tuple[str, list[tuple[float, str]]]:
         if text and not re.fullmatch(r"\[[^\]]*\]", text):  # skip "[音樂]" / "[Music]" markers
             lines.append((float(snippet.start), text))
     if not lines:
-        raise VideoError("這部影片的字幕是空的，無法加入資料庫。")
+        raise NoSubtitles("這部影片的字幕是空的，網站無法直接加入。" + _USE_TOOL)
     language = transcript.language + ("（自動產生）" if transcript.is_generated else "")
     return language, lines

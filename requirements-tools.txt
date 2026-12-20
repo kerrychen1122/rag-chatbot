@@ -1,0 +1,4 @@
+# For tools/import_video.py, run on your own computer (not needed by the website or its Docker image).
+-r requirements.txt
+yt-dlp==2026.12.12
+imageio-ffmpeg==0.8.2

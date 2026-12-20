@@ -97,7 +97,7 @@ jobs:
       - name: Known vulnerabilities in dependencies (pip-audit)
         run: |
           pip install pip-audit
-          pip-audit -r requirements.txt --progress-spinner off
+          pip-audit -r requirements-tools.txt --progress-spinner off  # the app's packages and the import tool's
 
   deploy:
     name: deploy to Render

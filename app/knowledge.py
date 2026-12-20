@@ -515,9 +515,46 @@ def _split_transcript(lines: list[tuple[float, str]]) -> list[tuple[float, str]]
     return passages
 
 
-def add_video(account_id: str, kb_id, url: str, meter=None) -> dict:
-    """Read a YouTube video's subtitles and store them as searchable passages of the KB."""
+MAX_TRANSCRIPT_LINES = 20_000
+MAX_TRANSCRIPT_CHARS = 600_000  # about 10 hours of speech
+MAX_LINE_CHARS = 2_000
+
+
+def _check_transcript(language: str, lines) -> tuple[str, list[tuple[float, str]]]:
+    """Validate a transcript sent by the import tool (tools/import_video.py): it is user input."""
+    language = " ".join(str(language or "").split())[:50] or "逐字稿"
+    clean: list[tuple[float, str]] = []
+    for start, text_ in lines or []:
+        text_ = " ".join(str(text_ or "").split())
+        if not text_:
+            continue
+        if len(text_) > MAX_LINE_CHARS:
+            raise UploadError(f"逐字稿每一行最多 {MAX_LINE_CHARS} 字。")
+        try:
+            start = float(start)
+        except (TypeError, ValueError):
+            raise UploadError("逐字稿的時間格式不正確。") from None
+        if not (0 <= start < 7 * 24 * 3600):  # also rejects NaN
+            raise UploadError("逐字稿的時間格式不正確。")
+        clean.append((start, text_))
+    if not clean:
+        raise UploadError("逐字稿是空的，無法加入資料庫。")
+    if len(clean) > MAX_TRANSCRIPT_LINES or sum(len(t) for _, t in clean) > MAX_TRANSCRIPT_CHARS:
+        raise UploadError("逐字稿太長，無法加入資料庫。")
+    clean.sort(key=lambda line: line[0])
+    return language, clean
+
+
+def add_video(account_id: str, kb_id, url: str, meter=None, transcript=None, title: str | None = None,
+              duration: float | None = None) -> dict:
+    """Store a YouTube video's subtitles as searchable passages of the KB.
+
+    Normally the server reads the subtitles itself. YouTube blocks most cloud servers, so the import tool
+    can read them (or transcribe the audio) on the user's own computer and send them as `transcript`:
+    (language, [(start_seconds, text)])."""
     video_id = youtube.parse_video_id(url)
+    if transcript is not None:
+        transcript = _check_transcript(*transcript)
     with engine().connect() as conn:  # cheap checks first, before contacting YouTube
         kb = _owned_kb(conn, account_id, kb_id)
         if not kb:
@@ -530,14 +567,18 @@ def add_video(account_id: str, kb_id, url: str, meter=None) -> dict:
         if count >= config.MAX_VIDEOS_PER_KB:
             raise UploadError(f"每個資料庫最多 {config.MAX_VIDEOS_PER_KB} 部影片，請先刪除不需要的影片。")
 
-    try:
-        language, lines = youtube.fetch_transcript(video_id)
-    except youtube.VideoError as exc:
-        raise UploadError(str(exc)) from exc
-    title = (youtube.fetch_title(video_id) or f"YouTube 影片 {video_id}")[:300]
+    if transcript is not None:
+        language, lines = transcript
+    else:
+        try:
+            language, lines = youtube.fetch_transcript(video_id)
+        except youtube.VideoError as exc:
+            raise UploadError(str(exc)) from exc
+    title = (" ".join((title or "").split()) or youtube.fetch_title(video_id) or f"YouTube 影片 {video_id}")[:300]
     passages = _split_transcript(lines)
     vectors = _embed_or_none([t for _, t in passages], meter)
-    duration = int(lines[-1][0]) if lines else None
+    last_line = int(lines[-1][0]) if lines else 0
+    duration = int(duration) if duration and 0 < duration < 7 * 24 * 3600 else (last_line or None)
 
     with _lock, engine().begin() as conn:
         if not _owned_kb(conn, account_id, kb["id"]):  # deleted while the subtitles were downloading

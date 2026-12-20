@@ -314,23 +314,77 @@ def test_video_without_usable_subtitles(monkeypatch):
         knowledge.add_video("acct1", kb["id"], "dQw4w9WgXcQ")
 
 
-@pytest.mark.parametrize("error_name, message", [
-    ("TranscriptsDisabled", "關閉了字幕"),
-    ("VideoUnavailable", "找不到這部影片"),
-    ("IpBlocked", "暫時拒絕"),
+@pytest.mark.parametrize("error_name, kind, message", [
+    ("TranscriptsDisabled", youtube.NoSubtitles, "關閉了字幕.*import_video"),
+    ("NoTranscriptFound", youtube.NoSubtitles, "沒有任何字幕.*import_video"),
+    ("VideoUnavailable", youtube.VideoError, "找不到這部影片"),
+    ("IpBlocked", youtube.Blocked, "封鎖.*import_video"),
+    ("RequestBlocked", youtube.Blocked, "封鎖.*import_video"),
 ])
-def test_youtube_errors_become_friendly_messages(monkeypatch, error_name, message):
+def test_youtube_errors_become_friendly_messages(monkeypatch, error_name, kind, message):
     import youtube_transcript_api as yta
 
     error_class = getattr(yta, error_name)
 
     class Failing:
         def list(self, video_id):
+            if error_name == "NoTranscriptFound":
+                raise error_class(video_id, ["zh"], NS())
             raise error_class(video_id)
 
     monkeypatch.setattr(youtube, "YouTubeTranscriptApi", Failing)
-    with pytest.raises(youtube.VideoError, match=message):
+    with pytest.raises(kind, match=message):
         youtube.fetch_transcript("dQw4w9WgXcQ")
+
+
+# ---------- transcripts sent by the import tool ----------
+
+def test_add_video_from_a_sent_transcript(monkeypatch):
+    """YouTube is never contacted: the import tool already read (or transcribed) the video."""
+    def never(*args, **kwargs):
+        raise AssertionError("YouTube was contacted")
+
+    monkeypatch.setattr(youtube, "fetch_transcript", never)
+    monkeypatch.setattr(youtube, "fetch_title", never)
+    kb = add_kb("acct1", "哺乳")
+    lines = [(60.0, "  第二分鐘\n說明抱法 "), (0.0, "第一分鐘介紹橄欖球式"), (120.0, "")]
+    video = knowledge.add_video("acct1", kb["id"], "https://youtu.be/lGk9YSKhf3M",
+                                transcript=("AI 逐字稿", lines), title="  橄欖球式  ")
+    assert video["title"] == "橄欖球式" and video["language"] == "AI 逐字稿"
+    passages, _ = knowledge.search("acct1", [kb["id"]], "橄欖球式")
+    assert passages[0]["kind"] == "video" and passages[0]["start"] == 0  # lines were sorted by time
+
+
+def test_sent_transcript_without_title_falls_back(monkeypatch):
+    monkeypatch.setattr(youtube, "fetch_title", lambda video_id: None)
+    kb = add_kb("acct1", "哺乳")
+    video = knowledge.add_video("acct1", kb["id"], "lGk9YSKhf3M", transcript=("", [(0, "內容")]))
+    assert video["title"] == "YouTube 影片 lGk9YSKhf3M" and video["language"] == "逐字稿"
+
+
+@pytest.mark.parametrize("lines, message", [
+    ([], "逐字稿是空的"),
+    ([(0, "   ")], "逐字稿是空的"),
+    ([(-1, "內容")], "時間格式"),
+    ([(float("nan"), "內容")], "時間格式"),
+    ([("abc", "內容")], "時間格式"),
+    ([(0, "字" * 2001)], "最多 2000 字"),
+    ([(i, "字" * 100) for i in range(6001)], "太長"),
+])
+def test_sent_transcript_is_validated(lines, message):
+    kb = add_kb("acct1", "哺乳")
+    with pytest.raises(knowledge.UploadError, match=message):
+        knowledge.add_video("acct1", kb["id"], "lGk9YSKhf3M", transcript=("AI 逐字稿", lines))
+    assert knowledge.list_videos("acct1") == []
+
+
+def test_sent_transcript_respects_ownership_and_limits(monkeypatch):
+    kb = add_kb("acct1", "哺乳")
+    with pytest.raises(knowledge.UploadError, match="資料庫不存在"):
+        knowledge.add_video("acct2", kb["id"], "lGk9YSKhf3M", transcript=("", [(0, "內容")]))
+    monkeypatch.setattr(config, "MAX_VIDEOS_PER_KB", 0)
+    with pytest.raises(knowledge.UploadError, match="最多 0 部影片"):
+        knowledge.add_video("acct1", kb["id"], "lGk9YSKhf3M", transcript=("", [(0, "內容")]))
 
 
 def test_youtube_network_error(monkeypatch):

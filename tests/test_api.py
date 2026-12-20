@@ -106,6 +106,42 @@ def test_videos(alice_client, monkeypatch):
     assert alice_client.delete("/api/videos/1").status_code == 404
 
 
+def test_video_transcript_upload(alice_client, admin_client):
+    """What tools/import_video.py sends: stored like any video, only for the account's own KB."""
+    kb = add_kb("acct2", "哺乳")
+    body = {"kb_id": kb["id"], "url": "https://www.youtube.com/watch?v=lGk9YSKhf3M", "title": "橄欖球式",
+            "language": "AI 逐字稿", "lines": [[0, "抱法說明"], [60, "注意事項"]]}
+    video = alice_client.post("/api/videos/transcript", json=body).json()
+    assert video["title"] == "橄欖球式" and video["chunks"] == 1
+    assert [v["title"] for v in alice_client.get("/api/videos").json()] == ["橄欖球式"]
+    assert alice_client.get("/api/videos").json()[0]["duration_seconds"] == 60  # last line, no duration sent
+    other = add_kb("acct2", "其他")
+    with_duration = alice_client.post("/api/videos/transcript", json={**body, "kb_id": other["id"], "duration": 51.4})
+    assert with_duration.status_code == 200
+    assert [v["duration_seconds"] for v in alice_client.get("/api/videos").json()] == [60, 51]
+    duplicate = alice_client.post("/api/videos/transcript", json=body)
+    assert duplicate.status_code == 400 and "已經在" in duplicate.json()["error"]
+    assert admin_client.post("/api/videos/transcript", json=body).status_code == 400  # not their KB
+    empty = alice_client.post("/api/videos/transcript", json={**body, "lines": []})
+    assert empty.status_code == 400 and "逐字稿是空的" in empty.json()["error"]
+    assert alice_client.post("/api/videos/transcript", json={**body, "lines": [["x", "y"]]}).status_code == 422
+
+
+def test_video_transcript_upload_needs_login(client):
+    assert client.post("/api/videos/transcript", json={"kb_id": 1, "lines": [[0, "a"]]}).status_code == 401
+
+
+def test_video_transcript_unexpected_error(alice_client, monkeypatch):
+    from app import knowledge
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(knowledge, "add_video", boom)
+    response = alice_client.post("/api/videos/transcript", json={"kb_id": 1, "url": "x", "lines": [[0, "a"]]})
+    assert response.status_code == 500 and "加入影片時發生錯誤" in response.json()["error"]
+
+
 # ---------- chat rooms, records, search ----------
 
 def test_rooms_limit_and_records(alice_client):

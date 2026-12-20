@@ -48,7 +48,7 @@ flowchart LR
 
 ## 功能詳細
 
-- **分帳號、自建資料庫**：每個帳號有自己的資料庫和文件，彼此看不到。資料庫由使用者自行新增、刪除（每個帳號最多 3 個，名稱不可重複），登出再登入後仍然存在。每個資料庫有自己的管理視窗，分成「📄 文件」「🎬 影片」「⚙ 設定」三塊：文件可上傳 PDF、Word（.docx）、TXT、MD，以及 JPG／PNG／WEBP 照片（照片由 OpenAI 讀出文字與內容後建立索引，需要金鑰）（原始檔也會保存，點檔名即可開啟）；影片可貼上 YouTube 網址，系統讀取影片字幕建立索引（沒有字幕的影片無法加入，每個資料庫最多 30 部）；設定可調整這個資料庫的相關度門檻，以及「無資料時用 AI 回復」開關。
+- **分帳號、自建資料庫**：每個帳號有自己的資料庫和文件，彼此看不到。資料庫由使用者自行新增、刪除（每個帳號最多 3 個，名稱不可重複），登出再登入後仍然存在。每個資料庫有自己的管理視窗，分成「📄 文件」「🎬 影片」「⚙ 設定」三塊：文件可上傳 PDF、Word（.docx）、TXT、MD，以及 JPG／PNG／WEBP 照片（照片由 OpenAI 讀出文字與內容後建立索引，需要金鑰）（原始檔也會保存，點檔名即可開啟）；影片可貼上 YouTube 網址，系統讀取影片字幕建立索引（每個資料庫最多 30 部；沒有字幕的影片，或部署在雲端時被 YouTube 封鎖，可改用下方「從你的電腦加入 YouTube 影片」的匯入工具，由 AI 聽音訊轉成逐字稿）；設定可調整這個資料庫的相關度門檻，以及「無資料時用 AI 回復」開關。
 - **聊天室與對話紀錄**：在左側資料庫下方的「💬 聊天室」區塊自行新增聊天室（每個帳號最多 4 個，新聊天室預設不勾選任何資料庫），點選聊天室後可在底下勾選這個聊天室要查詢的資料庫（可多選），也可以改名或刪除。聊天室是對話視窗樣式（你的問題在右、Chatbot 在左，附時間）。紀錄以日期為單位（台灣時間）：左側「📅 聊天紀錄」列出有對話的日期，點一下就看那天的紀錄；新問題一律記在今天，同一天內可以接著追問（會參考最近 20 輪問答）。每天的紀錄可以用「刪除這天紀錄」刪除。日期列表上方的搜尋框可以搜尋所有聊天室、所有日期的紀錄，點結果會跳到那則訊息並標示出來。
 - **推薦問題**：聊天室當天還沒對話時，最上方會排出 3～5 個建議問題（AI 依勾選的各資料庫內容產生，輪流挑選），點一下就直接提問。文件或影片有變動時會自動重新產生。
 - **查詢改寫與重新排序**：追問（例如「那要怎麼預防？」）會先由 AI 改寫成完整的問題並補上關鍵詞再搜尋；搜尋出的 10 段候選內容，再由 AI 依「對回答有多大幫助」評 0～10 分重新排序，最好的 4 段才交給 AI 回答。回答上方會註明改寫後的查詢，出處會顯示 AI 評分。
@@ -173,6 +173,26 @@ Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供
 - 之後 `git push` 到 `main`，GitHub Actions 的檢查全部通過後才會部署到 Render（設定方式見下方「CI/CD」），資料都在 Neon，不會遺失。
 - 想用付費方案加永久磁碟也可以：不設 `DATABASE_URL`，改在 **Advanced → Add Disk** 掛在 `/app/data`。
 
+## 從你的電腦加入 YouTube 影片
+
+YouTube 會封鎖大部分雲端主機（包括 Render）的 IP，所以線上網站貼網址加入影片時可能會被擋。這時改在你自己的電腦執行匯入工具 `tools/import_video.py`，家用網路不會被擋，讀到的內容再上傳到網站，存法和網站自己讀的影片完全相同：
+
+1. 先讀影片字幕（中文優先，其次英文）。有字幕就直接用，不花錢。
+2. 沒有字幕（或加上 `--audio`）：用 yt-dlp 下載音訊、ffmpeg 切成每段 60 秒，交給 OpenAI 轉成逐字稿，每段的開始時間就是出處的時間點。OpenAI 依音訊長度計費。
+3. 用你的帳號登入網站，上傳到指定的資料庫。
+
+```powershell
+pip install -r requirements-tools.txt
+```
+```powershell
+python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基法 --site https://rag-chatbot-byg2.onrender.com
+```
+
+- 帳號密碼從 `RAG_USERNAME`／`RAG_PASSWORD` 讀取，沒設定時會詢問（密碼輸入不顯示）。`--site` 也可以用 `RAG_SITE` 設定，省略時是本機 `http://127.0.0.1:8765`。
+- AI 轉錄需要 `OPENAI_API_KEY`（從環境變數或 `.env` 讀取），模型預設 `gpt-transcribe`，可用 `TRANSCRIBE_MODEL` 更換。`--lang zh` 可提示語言。
+- yt-dlp 若顯示找不到 JavaScript 執行環境的警告，目前仍可下載；日後 YouTube 改版導致下載失敗時，依 yt-dlp 說明安裝 Deno 即可。
+- 下載 YouTube 影片內容可能違反 YouTube 服務條款，請只用於你有權使用的影片。
+
 ## 自動化測試
 
 ```powershell
@@ -191,7 +211,8 @@ pytest --cov
 |---|---|
 | `test_text.py` | 切段（500 字、重疊 100）、關鍵詞、語意分數換算、YouTube 網址、設定解析 |
 | `test_accounts.py` | 密碼雜湊、登入、主帳號保護、刪除帳號連帶清除資料 |
-| `test_knowledge.py` | 資料庫上限、各種檔案匯入與拒絕、混合檢索、帳號隔離、摘要、影片 |
+| `test_knowledge.py` | 資料庫上限、各種檔案匯入與拒絕、混合檢索、帳號隔離、摘要、影片、匯入工具送來的逐字稿驗證 |
+| `test_import_video.py` | 匯入工具：有字幕不花錢、沒字幕改 AI 轉錄、每段時間點、失敗重試、先登入再下載、用真的 ffmpeg 切音訊 |
 | `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
@@ -279,7 +300,7 @@ app/
   main.py        FastAPI：頁面、API、登入保護
 static/          前端（login.html、login.js、index.html、app.js、avatar.js、app.css）
 tests/           pytest 測試（OpenAI 以 fakes.py 取代）
-tools/           smoke_test.py（冒煙測試）、migrate_to_postgres.py
+tools/           import_video.py（從你的電腦加入 YouTube 影片）、smoke_test.py（冒煙測試）、migrate_to_postgres.py
 .github/         GitHub Actions（test.yml）與 Dependabot 設定
 run.py           一個指令啟動
 data/            執行後產生的本機資料庫（不進版本控制）
