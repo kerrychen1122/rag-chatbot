@@ -11,6 +11,7 @@
 - **混合檢索＋重新排序**：關鍵詞（中文雙字詞、TF-IDF）與 OpenAI 語意向量各佔一半計算相關度；追問會先由 AI 改寫成完整查詢，候選段落再由 AI 評分重新排序，最好的幾段才交給 AI 回答。
 - **有根據的回答**：回答逐字串流，附上檔名、頁碼或影片時間點，點開出處會以黃底標示所依據的句子；低於相關度門檻就不硬答，改由 AI 備援並標註。
 - **多帳號與權限**：帳號、資料庫、聊天室與紀錄依帳號隔離；密碼以 PBKDF2 雜湊；管理後台可管理帳號，主帳號受保護不可刪除。
+- **瀏覽器端防護**：登入 cookie 為 HttpOnly、SameSite=Strict，線上只走 HTTPS（加 HSTS）；嚴格的 Content-Security-Policy 只允許網站自己的 script 與樣式，另有防 iframe 嵌入、防檔案類型誤判等安全標頭。
 - **可觀測性**：每個請求都有請求編號，瀏覽器主控台與伺服器紀錄互相對應；使用量儀表板估算 token 與費用。
 - **自動化測試**：約 200 個 pytest 測試、行覆蓋率 90% 以上，OpenAI 以替身取代（不需金鑰、不產生費用）；每次 push 由 GitHub Actions 在 SQLite 與 PostgreSQL 上各跑一次，並建置 Docker 映像做冒煙測試、掃描金鑰與套件漏洞，全部通過才部署到 Render，部署後再檢查線上網站。
 - **部署**：Docker 映像（非 root 執行、健康檢查），部署在 Render，資料存在 Neon PostgreSQL；本機則用 SQLite。
@@ -84,6 +85,7 @@ Copy-Item .env.example .env
 | `APP_ACCOUNTS` | 登入帳號（必填）。每組為 `帳號代號\|帳號\|密碼`，以分號分隔，例如 `acct1\|admin\|你的密碼1;acct2\|admin\|你的密碼2`。帳號代號不要更改，各帳號的資料庫都記在它底下。多個帳號可以用同一個帳號名稱，以「帳號＋密碼」組合判斷是哪個帳號。**只在第一次啟動（資料庫還沒有任何帳號）時匯入**；之後在管理後台新增、刪除帳號與改密碼，`.env` 不會再被讀取，刪掉的帳號重啟後也不會回來。第一組是🔒主帳號：永遠是管理員，不能被刪除、停用或取消管理員，密碼也只有主帳號自己能改 |
 | `DATABASE_URL` | 資料庫連線。留空＝本機 `data/app.db`（SQLite）。要改用正式或雲端資料庫時，填 SQLAlchemy 連線字串，例如 `postgresql+psycopg://使用者:密碼@主機:5432/資料庫名稱`，並另外安裝該資料庫的驅動（PostgreSQL 為 `pip install "psycopg[binary]"`），資料表會在啟動時自動建立 |
 | `SESSION_SECRET` | 一串很長的隨機字元，用來簽署登入狀態 |
+| `HTTPS_ONLY` | 登入 cookie 只走 HTTPS，並送出 HSTS 標頭。留空時：在 Render 上（有 `RENDER` 環境變數）自動開啟，本機自動關閉。本機用 `http://` 開啟時千萬不要設成 `true`，否則會登不進去 |
 | `OPENAI_API_KEY` | OpenAI 金鑰。沒有填也能用資料庫問答，只是回答會直接列出段落原文，也沒有 AI 備援 |
 | `OPENAI_MODEL` | 預設 `gpt-4o-mini` |
 | `RELEVANCE_THRESHOLD` | 新資料庫的相關度門檻預設值（0～1）。每個資料庫可在「管理 → 設定」中個別調整 |
@@ -193,7 +195,7 @@ pytest --cov
 | `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
-| `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰 |
+| `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰、安全標頭與 CSP、頁面沒有內嵌 script／style、HTTPS cookie 設定 |
 
 ## CI/CD
 
@@ -273,8 +275,9 @@ app/
   youtube.py     YouTube 字幕匯入
   weather.py     天氣查詢工具
   requestlog.py  請求編號、伺服器紀錄、版本標頭
+  headers.py     安全標頭（CSP、X-Frame-Options、HSTS 等）
   main.py        FastAPI：頁面、API、登入保護
-static/          前端（login.html、index.html、app.js、app.css）
+static/          前端（login.html、login.js、index.html、app.js、avatar.js、app.css）
 tests/           pytest 測試（OpenAI 以 fakes.py 取代）
 tools/           smoke_test.py（冒煙測試）、migrate_to_postgres.py
 .github/         GitHub Actions（test.yml）與 Dependabot 設定

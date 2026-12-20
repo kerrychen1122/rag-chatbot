@@ -17,6 +17,11 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _flag(name: str, default: bool) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    return default if not value else value in {"1", "true", "yes", "on"}
+
+
 def _parse_accounts() -> list[dict]:
     """APP_ACCOUNTS=<id>|<username>|<password>;<id>|<username>|<password>;...
 
@@ -36,6 +41,9 @@ def _parse_accounts() -> list[dict]:
 ACCOUNTS = _parse_accounts()
 # Without a configured secret, generate one per run (sessions then reset on restart).
 SESSION_SECRET = os.getenv("SESSION_SECRET") or secrets.token_hex(32)
+# The login cookie is only sent over HTTPS, and browsers are told to always use HTTPS (HSTS).
+# On by default on Render (which sets RENDER and serves HTTPS); off locally, where the site is http://127.0.0.1.
+HTTPS_ONLY = _flag("HTTPS_ONLY", bool(os.getenv("RENDER")))
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")

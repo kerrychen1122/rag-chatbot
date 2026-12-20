@@ -32,6 +32,9 @@ button, input, select, textarea { font: inherit; }
 .btn-secondary:hover { background: var(--color-notice-bg); }
 .btn-danger { white-space: nowrap; flex-shrink: 0; background: var(--color-surface); color: var(--color-error); border-color: var(--color-error); padding: 2px 10px; font-size: .875rem; }
 .btn-danger:hover { background: var(--color-error-bg); }
+.btn-block { width: 100%; }
+.btn-destructive, .btn-destructive:hover { background: var(--color-error); border-color: var(--color-error); }
+.confirm-title { margin-top: 0; font-size: 1.125rem; }
 
 .msg-error { color: var(--color-error); }
 .msg-success { color: var(--color-success); }

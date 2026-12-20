@@ -1734,9 +1734,11 @@ function breakdown(rows) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   const list = el("ul", { class: "breakdown" });
   for (const r of rows) {
+    const fill = el("span", { class: "breakdown-fill" });
+    fill.style.width = `${(r.value / max) * 100}%`; // set through .style: a style="" attribute is blocked by the CSP
     list.append(el("li", {},
       el("span", { class: "breakdown-label", text: r.label }),
-      el("span", { class: "breakdown-track" }, el("span", { class: "breakdown-fill", style: `width:${(r.value / max) * 100}%` })),
+      el("span", { class: "breakdown-track" }, fill),
       el("span", { class: "breakdown-value", text: r.text })));
   }
   return list;

@@ -17,7 +17,7 @@ import dotenv
 dotenv.load_dotenv = lambda *args, **kwargs: False
 _DATA_DIR = tempfile.mkdtemp(prefix="rag-tests-")
 for _name in ("RELEVANCE_THRESHOLD", "KEYWORD_WEIGHT", "SEMANTIC_LOW", "SEMANTIC_HIGH", "OPENAI_MODEL",
-              "EMBEDDING_MODEL", "APP_USERNAME", "APP_PASSWORD"):
+              "EMBEDDING_MODEL", "APP_USERNAME", "APP_PASSWORD", "HTTPS_ONLY", "RENDER"):
     os.environ.pop(_name, None)
 os.environ.update({
     "DATA_DIR": _DATA_DIR,

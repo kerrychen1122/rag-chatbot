@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import accounts, chats, config, knowledge, llm, qa, requestlog, usage, youtube
+from . import accounts, chats, config, headers, knowledge, llm, qa, requestlog, usage, youtube
 
 requestlog.setup_logging()
 log = logging.getLogger("app")
@@ -84,10 +84,12 @@ app.add_middleware(
     secret_key=config.SESSION_SECRET,
     max_age=config.SESSION_IDLE_SECONDS,
     same_site="strict",
-    https_only=False,
+    https_only=config.HTTPS_ONLY,  # the cookie's Secure flag: never sent over plain http
 )
-# Added last, so it runs first: every request (even a rejected one) gets an id.
+# Every request (even a rejected one) gets an id.
 app.add_middleware(requestlog.RequestId)
+# Added last, so it runs first: every response, including the 500 above, gets the security headers.
+app.add_middleware(headers.SecurityHeaders)
 
 class RevalidatingStaticFiles(StaticFiles):
     """Browsers must check for a newer app.js / app.css on every load (a 304 when unchanged),

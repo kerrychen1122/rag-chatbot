@@ -62,6 +62,85 @@ def test_session_cookie_is_httponly_and_samesite_strict(client):
     assert "httponly" in cookie and "samesite=strict" in cookie
 
 
+def test_session_cookie_is_not_https_only_locally(client):
+    """Tests (like a local run) are plain http: a Secure cookie would never come back and login would fail."""
+    assert config.HTTPS_ONLY is False
+    assert "secure" not in login(client, *ALICE).headers["set-cookie"].lower()
+
+
+def test_session_middleware_uses_the_https_only_setting():
+    session = next(m for m in main.app.user_middleware if m.cls.__name__ == "SessionMiddleware")
+    assert session.kwargs["https_only"] is config.HTTPS_ONLY
+
+
+@pytest.mark.parametrize("env, expected", [
+    ({}, False),                                     # local: http://127.0.0.1
+    ({"RENDER": "true"}, True),                      # Render serves HTTPS: on by default
+    ({"RENDER": "true", "HTTPS_ONLY": "false"}, False),  # explicit setting wins
+    ({"HTTPS_ONLY": "1"}, True),
+    ({"HTTPS_ONLY": "on"}, True),
+    ({"HTTPS_ONLY": "  "}, False),
+])
+def test_https_only_setting(monkeypatch, env, expected):
+    for name in ("RENDER", "HTTPS_ONLY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert config._flag("HTTPS_ONLY", bool(config.os.getenv("RENDER"))) is expected
+
+
+# ---------- security headers ----------
+
+@pytest.mark.parametrize("path", ["/login", "/api/kbs", "/static/app.js", "/"])
+def test_security_headers_on_every_response(client, path):
+    """Pages, API errors (401), static files and redirects all carry them."""
+    response = client.get(path, follow_redirects=False)
+    csp = response.headers["content-security-policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+    assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "same-origin"
+    assert "microphone=(self)" in response.headers["permissions-policy"]
+
+
+def test_hsts_only_when_https_only(client, monkeypatch):
+    assert "strict-transport-security" not in client.get("/login").headers
+    monkeypatch.setattr(config, "HTTPS_ONLY", True)
+    assert client.get("/login").headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_security_headers_are_not_duplicated(alice_client):
+    """The document route sets its own X-Content-Type-Options; the middleware must not add a second one."""
+    doc = add_text("acct2", add_kb("acct2", "文件")["id"], "a.txt", "內容")
+    response = alice_client.get(f"/api/documents/{doc['id']}/file")
+    assert response.status_code == 200
+    assert response.headers.get_list("x-content-type-options") == ["nosniff"]
+
+
+def test_security_headers_on_unexpected_errors(admin_client, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main.knowledge, "list_kbs", boom)
+    response = TestClient(main.app, raise_server_exceptions=False, cookies=admin_client.cookies).get("/api/kbs")
+    assert response.status_code == 500 and "content-security-policy" in response.headers
+
+
+def test_pages_have_no_inline_scripts_or_styles():
+    """The CSP blocks inline <script>, event handler attributes and style="" attributes: none may be left."""
+    import re
+
+    for name in ("index.html", "login.html"):
+        page = (config.BASE_DIR / "static" / name).read_text(encoding="utf-8")
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", page), f"inline <script> in {name}"
+        assert not re.search(r"\son[a-z]+\s*=", page), f"event handler attribute in {name}"
+        assert not re.search(r"\sstyle\s*=", page), f"style attribute in {name}"
+    for name in ("app.js", "avatar.js", "login.js"):
+        source = (config.BASE_DIR / "static" / name).read_text(encoding="utf-8")
+        assert not re.search(r"""style\s*:\s*[`'"]|setAttribute\(\s*["']style""", source), f"style attribute in {name}"
+
+
 def test_login_replaces_any_previous_session(client):
     login(client, *ALICE)
     old_cookie = client.cookies.get("session")
