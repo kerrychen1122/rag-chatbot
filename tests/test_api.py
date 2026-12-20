@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import accounts, chats, config, main
@@ -125,6 +126,44 @@ def test_video_transcript_upload(alice_client, admin_client):
     empty = alice_client.post("/api/videos/transcript", json={**body, "lines": []})
     assert empty.status_code == 400 and "逐字稿是空的" in empty.json()["error"]
     assert alice_client.post("/api/videos/transcript", json={**body, "lines": [["x", "y"]]}).status_code == 422
+
+
+def test_transcription_cost_reaches_the_dashboard(alice_client):
+    """The import tool reports the AI transcription it paid for; the dashboard counts it as 影片轉錄."""
+    kb = add_kb("acct2", "哺乳")
+    body = {"kb_id": kb["id"], "url": "lGk9YSKhf3M", "lines": [[0, "抱法說明"]],
+            "transcription": {"model": "gpt-transcribe", "seconds": 600, "input_tokens": 10, "output_tokens": 5}}
+    assert alice_client.post("/api/videos/transcript", json=body).status_code == 200
+    # a duplicate is refused, but its transcription was already paid for: still counted
+    assert alice_client.post("/api/videos/transcript", json=body).status_code == 400
+    summary = alice_client.get("/api/usage").json()
+    row = next(k for k in summary["by_kind"] if k["kind"] == "transcribe")
+    assert row["label"] == "影片轉錄" and row["calls"] == 2
+    assert row["cost"] == pytest.approx(2 * 10 * 0.0045)  # 10 minutes each at US$0.0045 a minute
+    assert row["input_tokens"] == 20 and row["output_tokens"] == 10
+
+
+def test_unknown_transcription_model_costs_nothing(alice_client):
+    kb = add_kb("acct2", "哺乳")
+    alice_client.post("/api/videos/transcript", json={
+        "kb_id": kb["id"], "url": "lGk9YSKhf3M", "lines": [[0, "a"]],
+        "transcription": {"model": "some-future-model", "seconds": 60}})
+    row = next(k for k in alice_client.get("/api/usage").json()["by_kind"] if k["kind"] == "transcribe")
+    assert row["calls"] == 1 and row["cost"] == 0
+
+
+@pytest.mark.parametrize("transcription", [
+    {"model": "gpt-transcribe", "seconds": 0},
+    {"model": "gpt-transcribe", "seconds": 90_000},
+    {"model": "", "seconds": 60},
+    {"model": "gpt-transcribe", "seconds": 60, "input_tokens": -1},
+])
+def test_transcription_usage_is_validated(alice_client, transcription):
+    kb = add_kb("acct2", "哺乳")
+    response = alice_client.post("/api/videos/transcript", json={
+        "kb_id": kb["id"], "url": "lGk9YSKhf3M", "lines": [[0, "a"]], "transcription": transcription})
+    assert response.status_code == 422
+    assert not any(k["kind"] == "transcribe" for k in alice_client.get("/api/usage").json()["by_kind"])
 
 
 def test_read_video_transcript(alice_client, admin_client):

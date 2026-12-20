@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -301,6 +301,14 @@ def add_video(body: VideoBody, request: Request):
         meter.flush()
 
 
+class TranscriptionUsage(BaseModel):
+    """What the import tool spent transcribing the audio with the user's own OpenAI key, for the dashboard."""
+    model: str = Field(min_length=1, max_length=60)
+    seconds: float = Field(gt=0, le=24 * 3600)
+    input_tokens: int = Field(default=0, ge=0, le=100_000_000)
+    output_tokens: int = Field(default=0, ge=0, le=100_000_000)
+
+
 class TranscriptBody(BaseModel):
     kb_id: int
     url: str = ""
@@ -308,6 +316,7 @@ class TranscriptBody(BaseModel):
     language: str = ""
     duration: float | None = None  # seconds, when the tool knows it (a transcript's last line starts earlier)
     lines: list[tuple[float, str]] = []
+    transcription: TranscriptionUsage | None = None  # absent when the video's own subtitles were used
 
 
 @app.post("/api/videos/transcript")
@@ -315,6 +324,9 @@ def add_video_transcript(body: TranscriptBody, request: Request):
     """For tools/import_video.py: YouTube blocks cloud servers, so the subtitles are read (or the audio is
     transcribed) on the user's own computer and sent here. Stored exactly like a video read by the server."""
     meter = usage.Meter(_account(request))
+    if body.transcription:  # already paid for, whether or not the video can be added
+        t = body.transcription
+        meter.transcription(t.model, t.seconds, t.input_tokens, t.output_tokens)
     try:
         return knowledge.add_video(_account(request), body.kb_id, body.url, meter,
                                    transcript=(body.language, body.lines), title=body.title,

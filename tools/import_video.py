@@ -83,10 +83,12 @@ class Site:
         raise ToolError(f"找不到名為「{name}」的資料庫。你的資料庫有：{names}")
 
     def upload(self, kb_id: int, url: str, title: str, language: str, lines: list[tuple[float, str]],
-               duration: float | None = None) -> dict:
+               duration: float | None = None, transcription: dict | None = None) -> dict:
+        """`transcription`: what the AI transcription cost ({model, seconds, input_tokens, output_tokens}),
+        so the website's usage dashboard includes it."""
         return self.call("POST", "/api/videos/transcript",
                          {"kb_id": kb_id, "url": url, "title": title, "language": language, "lines": lines,
-                          "duration": duration}, timeout=300)
+                          "duration": duration, "transcription": transcription}, timeout=300)
 
 
 # ---------- subtitles, or audio transcribed by AI ----------
@@ -132,10 +134,12 @@ def split_audio(audio: Path, folder: Path, seconds: int = PIECE_SECONDS) -> list
 
 
 def transcribe(pieces: list[tuple[float, Path]], client, model: str = TRANSCRIBE_MODEL,
-               languages: list[str] | None = None, workers: int = 4) -> list[tuple[float, str]]:
-    """Transcribe every piece (a few at a time); each piece becomes one line starting at its start time."""
+               languages: list[str] | None = None, workers: int = 4,
+               spent: dict | None = None) -> list[tuple[float, str]]:
+    """Transcribe every piece (a few at a time); each piece becomes one line starting at its start time.
+    The tokens OpenAI reports (when it bills by token) are added to `spent`."""
 
-    def one(piece: tuple[float, Path]) -> tuple[float, str]:
+    def one(piece: tuple[float, Path]) -> tuple[float, str, int, int]:
         start, path = piece
         extra = {"languages": languages} if languages else {}
         last_error = None
@@ -143,14 +147,19 @@ def transcribe(pieces: list[tuple[float, Path]], client, model: str = TRANSCRIBE
             try:
                 with path.open("rb") as audio:
                     result = client.audio.transcriptions.create(model=model, file=audio, **extra)
-                return start, " ".join((getattr(result, "text", "") or "").split())
+                used = getattr(result, "usage", None)
+                return (start, " ".join((getattr(result, "text", "") or "").split()),
+                        getattr(used, "input_tokens", 0) or 0, getattr(used, "output_tokens", 0) or 0)
             except Exception as exc:
                 last_error = exc
         raise ToolError(f"AI 轉錄第 {int(start // 60) + 1} 分鐘失敗：{last_error}")
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        lines = list(pool.map(one, pieces))
-    return [(start, text) for start, text in lines if text]
+        results = list(pool.map(one, pieces))
+    if spent is not None:
+        spent["input_tokens"] = spent.get("input_tokens", 0) + sum(r[2] for r in results)
+        spent["output_tokens"] = spent.get("output_tokens", 0) + sum(r[3] for r in results)
+    return [(start, text) for start, text, _, _ in results if text]
 
 
 # ---------- the whole import ----------
@@ -162,7 +171,7 @@ def run(url: str, kb_name: str, site: Site, username: str, password: str, *, for
     kb = site.find_kb(kb_name)
 
     subtitles = None if force_audio else read_subtitles(video_id)
-    title, duration = "", None
+    title, duration, transcription = "", None, None
     if subtitles:
         language, lines = subtitles
         title = youtube.fetch_title(video_id) or ""  # read here too: the server may be blocked from it
@@ -180,13 +189,14 @@ def run(url: str, kb_name: str, site: Site, username: str, password: str, *, for
             audio, title, duration = download_audio(youtube.watch_url(video_id), Path(folder))
             pieces = split_audio(audio, Path(folder))
             say(f"音訊約 {len(pieces)} 分鐘，AI 轉錄中（依長度計費）…")
-            lines = transcribe(pieces, client, languages=languages)
+            transcription = {"model": TRANSCRIBE_MODEL, "seconds": duration or len(pieces) * PIECE_SECONDS}
+            lines = transcribe(pieces, client, languages=languages, spent=transcription)
         if not lines:
             raise ToolError("AI 沒有聽到任何話語，無法加入資料庫。")
         language = AI_TRANSCRIPT
 
     say(f"上傳到「{kb['name']}」…")
-    return site.upload(kb["id"], youtube.watch_url(video_id), title, language, lines, duration)
+    return site.upload(kb["id"], youtube.watch_url(video_id), title, language, lines, duration, transcription)
 
 
 def main(argv: list[str] | None = None) -> int:

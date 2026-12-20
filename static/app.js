@@ -1799,7 +1799,7 @@ async function loadUsage() {
   const tiles = el("div", { class: "stat-row" },
     statTile("提問數", String(u.questions), `其中語音 ${u.spoken} 次`),
     statTile("資料庫回答率", `${kbRate}%`, `${u.answer_types.kb} / ${u.questions} 題由資料庫回答`),
-    statTile("AI 用量", `${u.tokens.toLocaleString()} tokens`, "含回答、校正、向量、照片辨識"),
+    statTile("AI 用量", `${u.tokens.toLocaleString()} tokens`, "含回答、校正、向量、照片辨識、影片轉錄"),
     statTile("預估費用", formatUsd(u.cost_usd), `最近 ${u.days} 天`),
     statTile("知識庫", `${u.knowledge.kbs} 個`, `📄 ${u.knowledge.documents} 份文件・🎬 ${u.knowledge.videos} 部影片`));
 

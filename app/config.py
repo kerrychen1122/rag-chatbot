@@ -83,7 +83,15 @@ PRICES_PER_MILLION = {
     "text-embedding-3-small": (0.02, 0.0),
     "text-embedding-3-large": (0.13, 0.0),
 }
-TTS_USD_PER_CHAR = _float("TTS_USD_PER_CHAR", 0.00006)  # roughly US$0.015 per minute of Chinese speech
+# Speech-to-text is billed by audio length (developers.openai.com/api/docs/pricing, checked 2026-12-20).
+# The import tool (tools/import_video.py) transcribes on the user's computer and reports the minutes it sent.
+TRANSCRIBE_USD_PER_MINUTE = {
+    "gpt-transcribe": 0.0045,
+    "gpt-4o-transcribe": 0.006,
+    "gpt-4o-mini-transcribe": 0.003,
+    "whisper-1": 0.006,
+}
+TTS_USD_PER_CHAR =_float("TTS_USD_PER_CHAR", 0.00006)  # roughly US$0.015 per minute of Chinese speech
 SESSION_IDLE_SECONDS = 8 * 60 * 60
 
 MAX_KB_NAME_LENGTH = 30

@@ -190,6 +190,7 @@ python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基�
 
 - 帳號密碼從 `RAG_USERNAME`／`RAG_PASSWORD` 讀取，沒設定時會詢問（密碼輸入不顯示）。`--site` 也可以用 `RAG_SITE` 設定，省略時是本機 `http://127.0.0.1:8765`。
 - AI 轉錄需要 `OPENAI_API_KEY`（從環境變數或 `.env` 讀取），模型預設 `gpt-transcribe`，可用 `TRANSCRIBE_MODEL` 更換。`--lang zh` 可提示語言。
+- 轉錄的音訊長度會隨逐字稿一起上傳，網站的使用量儀表板以「影片轉錄」列出估算費用（依 OpenAI 公開的每分鐘價格，見 `app/config.py` 的 `TRANSCRIBE_USD_PER_MINUTE`）。實際金額以 OpenAI 帳單為準。
 - yt-dlp 若顯示找不到 JavaScript 執行環境的警告，目前仍可下載；日後 YouTube 改版導致下載失敗時，依 yt-dlp 說明安裝 Deno 即可。
 - 下載 YouTube 影片內容可能違反 YouTube 服務條款，請只用於你有權使用的影片。
 

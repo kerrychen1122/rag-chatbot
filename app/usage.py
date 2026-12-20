@@ -19,7 +19,7 @@ usage_events = Table(
     "usage_events", metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("account_id", String(64), nullable=False, index=True),
-    # question | answer | fallback | correct | followups | embedding | vision | tts
+    # question | answer | fallback | correct | followups | embedding | vision | tts | transcribe | ...
     Column("kind", String(20), nullable=False),
     Column("model", String(60)),
     Column("input_tokens", Integer, nullable=False, default=0),
@@ -59,6 +59,14 @@ class Meter:
     def tts(self, model: str, chars: int) -> None:
         self.events.append({"kind": "tts", "model": model, "chars": chars, "cost_usd": chars * config.TTS_USD_PER_CHAR})
 
+    def transcription(self, model: str, seconds: float, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        """Audio transcribed by the import tool on the user's computer, billed per minute of audio."""
+        per_minute = config.TRANSCRIBE_USD_PER_MINUTE.get(model, 0.0)
+        self.events.append({
+            "kind": "transcribe", "model": model, "input_tokens": input_tokens or 0,
+            "output_tokens": output_tokens or 0, "cost_usd": seconds / 60 * per_minute,
+        })
+
     def question(self, answer_type: str, spoken: bool) -> None:
         self.events.append({"kind": "question", "answer_type": answer_type, "spoken": 1 if spoken else 0})
 
@@ -81,7 +89,7 @@ class Meter:
 KIND_LABELS = {
     "answer": "資料庫回答", "fallback": "AI 回復", "correct": "語音校正", "followups": "追問建議",
     "embedding": "語意向量", "vision": "照片辨識", "tts": "語音朗讀",
-    "rewrite": "查詢改寫", "rerank": "重新排序", "overview": "資料庫摘要",
+    "rewrite": "查詢改寫", "rerank": "重新排序", "overview": "資料庫摘要", "transcribe": "影片轉錄",
 }
 
 

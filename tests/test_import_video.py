@@ -33,7 +33,7 @@ class FakeTranscriber:
         if name in self.always_fail or name in self.fail_first:
             self.fail_first.discard(name)
             raise RuntimeError("timeout")
-        return NS(text=self.texts[name])
+        return NS(text=self.texts[name], usage=NS(type="tokens", input_tokens=100, output_tokens=20))
 
 
 class FakeSite:
@@ -47,8 +47,9 @@ class FakeSite:
     def find_kb(self, name):
         return tool.Site.find_kb(NS(call=lambda method, path: self.kbs), name)
 
-    def upload(self, kb_id, url, title, language, lines, duration=None):
-        self.uploaded = {"kb_id": kb_id, "url": url, "title": title, "language": language, "lines": lines, "duration": duration}
+    def upload(self, kb_id, url, title, language, lines, duration=None, transcription=None):
+        self.uploaded = {"kb_id": kb_id, "url": url, "title": title, "language": language, "lines": lines,
+                         "duration": duration, "transcription": transcription}
         return {"title": title or "影片", "language": language, "chunks": 1, "url": url}
 
 
@@ -133,7 +134,7 @@ def test_run_with_subtitles_costs_nothing(monkeypatch):
     site = FakeSite()
     tool.run(URL, "哺乳", site, "u", "p", say=lambda text: None)
     assert site.uploaded == {"kb_id": 7, "url": URL, "title": "橄欖球式", "language": "中文",
-                             "lines": [(0.0, "字幕")], "duration": None}
+                             "lines": [(0.0, "字幕")], "duration": None, "transcription": None}
 
 
 def test_run_without_subtitles_transcribes_the_audio(monkeypatch, tmp_path):
@@ -148,6 +149,27 @@ def test_run_without_subtitles_transcribes_the_audio(monkeypatch, tmp_path):
     assert site.uploaded["language"] == tool.AI_TRANSCRIPT and site.uploaded["title"] == "橄欖球式"
     assert site.uploaded["lines"] == [(0.0, "抱法"), (60.0, "注意")] and site.uploaded["duration"] == 51
     assert any("AI 聽音訊" in text for text in said)
+    # what the transcription cost goes along, so the website's usage dashboard includes it
+    assert site.uploaded["transcription"] == {"model": tool.TRANSCRIBE_MODEL, "seconds": 51,
+                                              "input_tokens": 200, "output_tokens": 40}
+
+
+def test_run_reports_whole_minutes_when_the_length_is_unknown(monkeypatch, tmp_path):
+    monkeypatch.setattr(tool, "download_audio", lambda url, folder: (folder / "audio.webm", "", None))
+    monkeypatch.setattr(tool, "split_audio", lambda audio, folder: _pieces(tmp_path, "a.mp3", "b.mp3"))
+    site = FakeSite()
+    tool.run(URL, "哺乳", site, "u", "p", force_audio=True, client=FakeTranscriber({"a.mp3": "抱法", "b.mp3": "注意"}),
+             say=lambda text: None)
+    assert site.uploaded["transcription"]["seconds"] == 120
+
+
+def test_transcribe_without_usage_counts_no_tokens(tmp_path):
+    client = FakeTranscriber({"a.mp3": "內容"})
+    client.create = lambda model, file, **kwargs: NS(text="內容")  # e.g. a model that bills by duration
+    client.audio = NS(transcriptions=NS(create=client.create))
+    spent = {}
+    assert tool.transcribe(_pieces(tmp_path, "a.mp3"), client, spent=spent) == [(0.0, "內容")]
+    assert spent == {"input_tokens": 0, "output_tokens": 0}
 
 
 def test_run_audio_needs_an_openai_key(monkeypatch):
