@@ -226,6 +226,12 @@ def test_every_response_has_a_request_id(client):
     assert unsafe.headers["x-request-id"].startswith("req_")  # an unsafe incoming id is replaced
 
 
+def test_version_header_only_when_configured(client, monkeypatch):
+    assert "x-app-version" not in client.get("/login").headers
+    monkeypatch.setattr(config, "APP_VERSION", "af00686")
+    assert client.get("/login").headers["x-app-version"] == "af00686"
+
+
 def test_unexpected_error_returns_json_500_with_request_id(alice_client, monkeypatch):
     from app import knowledge
 

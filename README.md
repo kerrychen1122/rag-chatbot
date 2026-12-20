@@ -12,7 +12,7 @@
 - **有根據的回答**：回答逐字串流，附上檔名、頁碼或影片時間點，點開出處會以黃底標示所依據的句子；低於相關度門檻就不硬答，改由 AI 備援並標註。
 - **多帳號與權限**：帳號、資料庫、聊天室與紀錄依帳號隔離；密碼以 PBKDF2 雜湊；管理後台可管理帳號，主帳號受保護不可刪除。
 - **可觀測性**：每個請求都有請求編號，瀏覽器主控台與伺服器紀錄互相對應；使用量儀表板估算 token 與費用。
-- **自動化測試**：約 200 個 pytest 測試、行覆蓋率 90% 以上，OpenAI 以替身取代（不需金鑰、不產生費用）；每次 push 由 GitHub Actions 跑 lint 與全部測試。
+- **自動化測試**：約 200 個 pytest 測試、行覆蓋率 90% 以上，OpenAI 以替身取代（不需金鑰、不產生費用）；每次 push 由 GitHub Actions 在 SQLite 與 PostgreSQL 上各跑一次，並建置 Docker 映像做冒煙測試、掃描金鑰與套件漏洞，全部通過才部署到 Render，部署後再檢查線上網站。
 - **部署**：Docker 映像（非 root 執行、健康檢查），部署在 Render，資料存在 Neon PostgreSQL；本機則用 SQLite。
 
 ## 畫面
@@ -168,20 +168,20 @@ Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供
 注意：
 
 - 免費網站閒置約 15 分鐘會休眠，下次開啟要等 30～60 秒喚醒；展示前先自己開一次。
-- 之後 `git push` 到 `main`，Render 會自動重新部署，資料都在 Neon，不會遺失。
+- 之後 `git push` 到 `main`，GitHub Actions 的檢查全部通過後才會部署到 Render（設定方式見下方「CI/CD」），資料都在 Neon，不會遺失。
 - 想用付費方案加永久磁碟也可以：不設 `DATABASE_URL`，改在 **Advanced → Add Disk** 掛在 `/app/data`。
 
 ## 自動化測試
 
 ```powershell
 pip install -r requirements-dev.txt
-ruff check app tests run.py
+ruff check app tests tools run.py
 pytest --cov
 ```
 
 - 不需要 `.env`、OpenAI 金鑰或網路：測試會用暫存的 SQLite 資料庫與兩個測試帳號，OpenAI、YouTube、天氣服務都以替身取代（`tests/fakes.py`）。
 - 覆蓋率低於 80% 時 `pytest --cov` 會失敗。
-- 每次 push 到 `main`，GitHub Actions（`.github/workflows/test.yml`）會自動跑同樣的檢查。
+- 想用 PostgreSQL 跑同一套測試：設定 `TEST_DATABASE_URL` 指向一個**空的、可以丟棄的**資料庫（每個測試前會清空所有資料表，絕對不要指向 Neon 正式資料庫）。
 
 | 檔案 | 測什麼 |
 |---|---|
@@ -192,6 +192,27 @@ pytest --cov
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號 |
 | `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰 |
+
+## CI/CD
+
+每次 push 或 pull request，GitHub Actions（`.github/workflows/test.yml`）會平行執行：
+
+| 工作 | 內容 |
+|---|---|
+| test (sqlite) / test (postgres) | ruff lint，再用 SQLite 與 PostgreSQL 17 各跑一次全部測試（覆蓋率下限 80%） |
+| docker image smoke test | 建置 Docker 映像、啟動容器，用 `tools/smoke_test.py` 檢查登入頁、登入保護、靜態檔與登入流程；並確認不是以 root 執行、健康檢查通過 |
+| security scans | gitleaks 掃描整個 git 歷史有沒有金鑰；pip-audit 檢查套件已知漏洞 |
+| deploy to Render | 只在 push 到 `main` 且以上全部通過時執行：觸發 Render 部署，等到新版本上線（比對回應標頭 `X-App-Version` 是否為這次的 commit），再對線上網站跑冒煙測試 |
+
+另外 Dependabot（`.github/dependabot.yml`）每週檢查 Python 套件、GitHub Actions 與 Docker 基底映像的更新並開 PR。
+
+**啟用「CI 通過才部署」（一次性設定）**：
+
+1. Render → 你的網站 → **Settings → Build & Deploy**：把 **Auto-Deploy** 改成 **Off**（否則 push 後 Render 會不等測試就自己部署）。
+2. 同一頁的 **Deploy Hook**：複製網址（這個網址等同部署權限，不要公開）。
+3. GitHub → repo → **Settings → Secrets and variables → Actions → New repository secret**：名稱 `RENDER_DEPLOY_HOOK_URL`，值貼上剛才的網址。
+
+沒有設定這個 secret 時，deploy 工作會顯示警告並略過，其他檢查照常執行。
 
 ## 測試除錯：主控台紀錄與請求編號
 

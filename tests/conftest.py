@@ -1,6 +1,8 @@
-"""Shared test setup: a throwaway SQLite database, two test accounts, and a fake AI.
+"""Shared test setup: a throwaway database, two test accounts, and a fake AI.
 
 The real .env is never read, so tests never touch the cloud database or the OpenAI key.
+By default the database is a temporary SQLite file. To run the same tests on PostgreSQL (as production
+does), set TEST_DATABASE_URL to an EMPTY, throwaway database: every table in it is emptied before each test.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ for _name in ("RELEVANCE_THRESHOLD", "KEYWORD_WEIGHT", "SEMANTIC_LOW", "SEMANTIC
     os.environ.pop(_name, None)
 os.environ.update({
     "DATA_DIR": _DATA_DIR,
-    "DATABASE_URL": f"sqlite:///{_DATA_DIR}/test.db".replace("\\", "/"),
+    "DATABASE_URL": os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_DATA_DIR}/test.db".replace("\\", "/"),
     # Test-only accounts: owner/admin first, then an ordinary user.
     "APP_ACCOUNTS": "acct1|admin|admin-pass-1;acct2|alice|alice-pass-1",
     "SESSION_SECRET": "test-session-secret",
@@ -28,7 +30,7 @@ os.environ.update({
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import delete  # noqa: E402
+from sqlalchemy import delete, text  # noqa: E402
 
 from app import accounts, chats, config, knowledge, llm, main  # noqa: E402
 
@@ -51,9 +53,13 @@ def pytest_sessionfinish(session, exitstatus):
 @pytest.fixture(autouse=True)
 def clean_db():
     """Every test starts with an empty database holding only the two .env accounts."""
+    tables = knowledge.metadata.sorted_tables
     with knowledge.engine().begin() as conn:
-        for table in reversed(knowledge.metadata.sorted_tables):
-            conn.execute(delete(table))
+        if conn.dialect.name == "postgresql":  # also restart the id counters, as SQLite does for an empty table
+            conn.execute(text(f"TRUNCATE {', '.join(t.name for t in tables)} RESTART IDENTITY CASCADE"))
+        else:
+            for table in reversed(tables):
+                conn.execute(delete(table))
     accounts.init()
     knowledge._query_cache.clear()
     yield

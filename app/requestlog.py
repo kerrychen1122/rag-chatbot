@@ -13,7 +13,9 @@ import re
 import secrets
 import time
 
-log = logging.getLogger("request")
+from . import config
+
+log =logging.getLogger("request")
 
 request_id: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 _VALID_ID = re.compile(r"^[A-Za-z0-9_-]{6,40}$")
@@ -64,6 +66,8 @@ class RequestId:
                 message.setdefault("headers", [])
                 message["headers"] = [*message["headers"], (b"x-request-id", rid.encode()),
                                       (b"access-control-expose-headers", b"X-Request-ID")]
+                if config.APP_VERSION:
+                    message["headers"].append((b"x-app-version", config.APP_VERSION.encode()))
             await send(message)
 
         method, path = scope.get("method", ""), scope.get("path", "")

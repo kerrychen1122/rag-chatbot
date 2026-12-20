@@ -43,6 +43,10 @@ LLM_TIMEOUT_SECONDS = 30
 
 RELEVANCE_THRESHOLD = _float("RELEVANCE_THRESHOLD", 0.4)
 
+# Which commit is running (sent as the X-App-Version header, so a deploy check can tell the new version is live).
+# Render sets RENDER_GIT_COMMIT; elsewhere set APP_VERSION. Empty = no header.
+APP_VERSION = (os.getenv("APP_VERSION") or os.getenv("RENDER_GIT_COMMIT") or "").strip()[:12]
+
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8765"))
 

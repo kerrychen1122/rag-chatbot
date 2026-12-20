@@ -1,19 +1,40 @@
 name: tests
 
+# Every push and pull request: lint, tests on SQLite and PostgreSQL, the Docker image, and security scans.
+# A push to main that passes all of them is then deployed to Render and checked on the live site.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false  # never cut a deploy off half way
+
 jobs:
   test:
+    name: test (${{ matrix.database }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:  # production runs on PostgreSQL (Neon): the same tests run against a real one
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: rag_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           cache: pip
@@ -21,7 +42,86 @@ jobs:
       - name: Install
         run: pip install -r requirements-dev.txt
       - name: Lint
-        run: ruff check app tests run.py
+        run: ruff check app tests tools run.py
       - name: Test (coverage must stay at 80% or more)
-        # No secrets are needed: the OpenAI client is replaced by a fake and the database is a temporary SQLite file.
+        # No secrets are needed: the OpenAI client is replaced by a fake, the database is a throwaway one.
+        env:
+          TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://postgres:ci-only-password@127.0.0.1:5432/rag_test' || '' }}
         run: pytest --cov --cov-report=term
+
+  docker:
+    name: docker image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the image
+        run: docker build -t rag-chatbot:ci .
+      - name: Start a container (throwaway test account, no OpenAI key)
+        run: |
+          docker run -d --name app -p 8765:8765 \
+            -e 'APP_ACCOUNTS=acct1|smoke|smoke-pass-1' -e SESSION_SECRET=ci-only-secret \
+            -e APP_VERSION=${{ github.sha }} rag-chatbot:ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Smoke test
+        env:
+          SMOKE_USERNAME: smoke
+          SMOKE_PASSWORD: smoke-pass-1
+        run: python tools/smoke_test.py http://127.0.0.1:8765 --wait 90 --expect-version ${{ github.sha }} --login
+      - name: The app does not run as root
+        run: test "$(docker exec app sh -c 'grep ^Uid /proc/1/status' | awk '{print $2}')" != "0"
+      - name: Container health check passes
+        run: |
+          for i in $(seq 1 20); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' app)" = healthy ] && exit 0; sleep 3
+          done
+          docker logs app; exit 1
+      - name: Container log on failure
+        if: failure()
+        run: docker logs app
+
+  security:
+    name: security scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # scan every commit, not just the latest
+      - name: Secrets in git history (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --no-banner --redact --verbose
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Known vulnerabilities in dependencies (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt --progress-spinner off
+
+  deploy:
+    name: deploy to Render
+    needs: [test, docker, security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Trigger the deploy
+        id: trigger
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL is not set: skipping deploy (see README → CI/CD)."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl --fail --silent --show-error --output /dev/null -X POST "$HOOK"
+      - uses: actions/setup-python@v6
+        if: steps.trigger.outputs.skipped != 'true'
+        with:
+          python-version: "3.14"
+      - name: Wait for the new version and smoke test the live site
+        if: steps.trigger.outputs.skipped != 'true'
+        # Render's free plan takes a few minutes to build; the check waits until this commit is the one answering.
+        run: python tools/smoke_test.py https://rag-chatbot-byg2.onrender.com --wait 900 --expect-version ${{ github.sha }}
