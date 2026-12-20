@@ -214,6 +214,8 @@ push 到 main ─┬─ 測試 · SQLite ──────┐
                  任一項失敗：GitHub 標成紅燈，不會部署，線上維持原本的版本
 ```
 
+Deploy Hook 部署的是 `main` 當下最新的 commit。如果觸發前 `main` 已經有更新的 commit（例如連續合併兩個 PR），這次就略過部署，交給較新的那次執行去部署並檢查。
+
 `X-App-Version` 取自 `APP_VERSION` 環境變數，沒設定時用 Render 自動提供的 `RENDER_GIT_COMMIT`（前 12 碼）；兩者都沒有時不送這個標頭。
 
 另外 Dependabot（`.github/dependabot.yml`）每週檢查 Python 套件、GitHub Actions 與 Docker 基底映像的更新並開 PR。

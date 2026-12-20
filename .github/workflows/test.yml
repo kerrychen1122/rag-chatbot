@@ -117,6 +117,15 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The hook deploys whatever main is now, not this commit. If main has moved on, the run for the
+          # newer commit (queued behind this one) deploys and checks it; this run would wait for a version
+          # that never goes live.
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::main is now at ${head:0:12}, newer than this commit: its own run deploys it."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           curl --fail --silent --show-error --output /dev/null -X POST "$HOOK"
       - uses: actions/setup-python@v7
         if: steps.trigger.outputs.skipped != 'true'
