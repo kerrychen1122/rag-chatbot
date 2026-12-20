@@ -19,3 +19,9 @@ repos.local.json
 Dockerfile
 compose.yaml
 README.md
+docs/
+tests/
+.github/
+pyproject.toml
+requirements-dev.txt
+.coverage

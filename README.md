@@ -1,5 +1,7 @@
 # RAG 知識問答網頁
 
+[![tests](https://github.com/kerrychen1122/rag-chatbot/actions/workflows/test.yml/badge.svg)](https://github.com/kerrychen1122/rag-chatbot/actions/workflows/test.yml)
+
 上傳自己的文件建立知識庫，用聊天的方式提問：Chatbot 只根據你勾選的資料庫回答並附上出處，資料庫裡找不到時才改由 AI 回答，並清楚標註「此為 AI 回復」。
 
 **線上展示**：<https://rag-chatbot-byg2.onrender.com/>（Render 免費方案，閒置後第一次開啟需等 30～60 秒喚醒）
@@ -10,6 +12,7 @@
 - **有根據的回答**：回答逐字串流，附上檔名、頁碼或影片時間點，點開出處會以黃底標示所依據的句子；低於相關度門檻就不硬答，改由 AI 備援並標註。
 - **多帳號與權限**：帳號、資料庫、聊天室與紀錄依帳號隔離；密碼以 PBKDF2 雜湊；管理後台可管理帳號，主帳號受保護不可刪除。
 - **可觀測性**：每個請求都有請求編號，瀏覽器主控台與伺服器紀錄互相對應；使用量儀表板估算 token 與費用。
+- **自動化測試**：約 200 個 pytest 測試、行覆蓋率 90% 以上，OpenAI 以替身取代（不需金鑰、不產生費用）；每次 push 由 GitHub Actions 跑 lint 與全部測試。
 - **部署**：Docker 映像（非 root 執行、健康檢查），部署在 Render，資料存在 Neon PostgreSQL；本機則用 SQLite。
 
 ## 畫面
@@ -168,6 +171,28 @@ Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供
 - 之後 `git push` 到 `main`，Render 會自動重新部署，資料都在 Neon，不會遺失。
 - 想用付費方案加永久磁碟也可以：不設 `DATABASE_URL`，改在 **Advanced → Add Disk** 掛在 `/app/data`。
 
+## 自動化測試
+
+```powershell
+pip install -r requirements-dev.txt
+ruff check app tests run.py
+pytest --cov
+```
+
+- 不需要 `.env`、OpenAI 金鑰或網路：測試會用暫存的 SQLite 資料庫與兩個測試帳號，OpenAI、YouTube、天氣服務都以替身取代（`tests/fakes.py`）。
+- 覆蓋率低於 80% 時 `pytest --cov` 會失敗。
+- 每次 push 到 `main`，GitHub Actions（`.github/workflows/test.yml`）會自動跑同樣的檢查。
+
+| 檔案 | 測什麼 |
+|---|---|
+| `test_text.py` | 切段（500 字、重疊 100）、關鍵詞、語意分數換算、YouTube 網址、設定解析 |
+| `test_accounts.py` | 密碼雜湊、登入、主帳號保護、刪除帳號連帶清除資料 |
+| `test_knowledge.py` | 資料庫上限、各種檔案匯入與拒絕、混合檢索、帳號隔離、摘要、影片 |
+| `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
+| `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
+| `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號 |
+| `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰 |
+
 ## 測試除錯：主控台紀錄與請求編號
 
 - **錯誤一律印在主控台（F12 → Console）**，並標示類型：`網路`（連不到伺服器，Render 免費方案可能正在喚醒）、`登入`（401）、`權限`（403）、`找不到`（404）、`輸入`（其他 4xx，例如檔名太長、名稱重複）、`伺服器`（5xx，程式錯誤）、`AI`（OpenAI 逾時、額度或金鑰問題）、`前端`（JavaScript 錯誤）。
@@ -209,6 +234,7 @@ app/
   qa.py          問答流程：門檻判斷、資料庫回答 / AI 備援
   main.py        FastAPI：頁面、API、登入保護
 static/          前端（login.html、index.html、app.js、app.css）
+tests/           pytest 測試（OpenAI 以 fakes.py 取代）
 run.py           一個指令啟動
 data/            執行後產生的本機資料庫（不進版本控制）
 ```

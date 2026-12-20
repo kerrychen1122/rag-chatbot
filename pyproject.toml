@@ -1,0 +1,28 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = [
+    # FastAPI's on_event is deprecated but still supported; the app keeps it for now.
+    "ignore:\\s*on_event is deprecated:DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80
+
+[tool.ruff]
+line-length = 130
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = [
+    "B008",  # FastAPI's File(...) / Form(...) defaults
+    "B904",  # raise ... from inside except: some user-facing errors intentionally drop the cause
+    "B905",  # zip() strict=: the zipped lists are built to the same length
+]
