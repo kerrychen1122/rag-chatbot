@@ -50,7 +50,9 @@ def wait_until(client: Client, seconds: int, version: str | None) -> None:
         try:
             status, headers, _ = client.request("GET", "/login")
             running = headers.get("X-App-Version", "")
-            if status == 200 and (not version or version.startswith(running) and running):
+            # Either side may be a shortened commit id: they match when one starts with the other.
+            same = bool(running) and (version or "").startswith(running) or running.startswith(version or "\0")
+            if status == 200 and (not version or same):
                 return
             last = f"status {status}, version {running or '(none)'}"
         except OSError as exc:
