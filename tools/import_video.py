@@ -50,7 +50,9 @@ from app import config, youtube  # noqa: E402  (also loads .env, for OPENAI_API_
 PIECE_SECONDS = 60
 TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL", "gpt-transcribe")
 ENGINE = os.getenv("TRANSCRIBE_ENGINE", "local")  # local (Whisper on this computer) | openai
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "large-v3-turbo")
+# large-v3 rather than the faster large-v3-turbo: in Chinese, turbo writes many more wrong homophones
+# (橄欖求是 for 橄欖球式, 深側 for 身側); large-v3 still takes only seconds a minute on a GPU.
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "large-v3")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "auto")  # auto (GPU if it works, else CPU) | cuda | cpu
 LOCAL_MODEL_LABEL = "whisper-local"  # how the website's usage dashboard lists it (free)
 AI_TRANSCRIPT = "AI 逐字稿"
@@ -230,7 +232,7 @@ def _add_cuda_dlls() -> None:
 
 class LocalWhisper:
     """Whisper (faster-whisper) on this computer: the NVIDIA GPU when it works, otherwise the CPU (slower).
-    The model is loaded once and reused for every video; the first use downloads it (about 1.6 GB)."""
+    The model is loaded once and reused for every video; the first use downloads it (about 3 GB)."""
 
     def __init__(self, model_name: str = WHISPER_MODEL, device: str = WHISPER_DEVICE):
         self.model_name, self.device, self.model = model_name, device, None

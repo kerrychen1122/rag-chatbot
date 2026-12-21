@@ -205,7 +205,7 @@ YouTube 會封鎖大部分雲端主機（包括 Render）的 IP，所以線上�
    ```powershell
    pip install -r requirements-whisper.txt
    ```
-4. 啟動 worker（第一次會下載 Whisper 模型，約 1.6 GB）：
+4. 啟動 worker（第一次會下載 Whisper 模型，約 3 GB）：
    ```powershell
    python tools/import_video.py --worker --site https://rag-chatbot-byg2.onrender.com
    ```
@@ -221,8 +221,8 @@ python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基�
 ### 兩種方式共通
 
 1. 先讀影片字幕（中文優先，其次英文）。有字幕就直接用。
-2. 沒有字幕（或加上 `--audio`）：用 yt-dlp 下載音訊，由 **本機 Whisper**（faster-whisper，模型預設 `large-v3-turbo`）在你的 NVIDIA GPU 上轉成逐字稿，**不花錢**。每句話都有自己的時間點；中文會提示 Whisper 用繁體字和標點。RTX 4070 Ti 上 1 分鐘的影片約 5 秒轉完。
-   - 沒有可用的 GPU 時自動改用 CPU（較慢）。`WHISPER_MODEL` 可換模型（例如 `small` 較快、較不準），`WHISPER_DEVICE=cpu` 強制用 CPU。
+2. 沒有字幕（或加上 `--audio`）：用 yt-dlp 下載音訊，由 **本機 Whisper**（faster-whisper，模型預設 `large-v3`）在你的 NVIDIA GPU 上轉成逐字稿，**不花錢**。每句話都有自己的時間點；中文會提示 Whisper 用繁體字和標點。RTX 4070 Ti 上 1 分鐘的影片約 6 秒轉完。
+   - 沒有可用的 GPU 時自動改用 CPU（較慢）。`WHISPER_MODEL` 可換模型：`large-v3-turbo` 稍快、檔案較小（約 1.6 GB），但中文同音字錯得多（例如「橄欖球式」寫成「橄欖求是」、「身側」寫成「深側」），所以預設用 `large-v3`；`small` 更快、更不準，`WHISPER_DEVICE=cpu` 強制用 CPU。
    - 也可以加 `--engine openai`（或 `TRANSCRIBE_ENGINE=openai`）改用 OpenAI 轉錄：需要 `OPENAI_API_KEY`，依音訊長度計費，模型預設 `gpt-transcribe`（`TRANSCRIBE_MODEL` 可換），音訊切成每段 60 秒。
    - `--lang zh` 可提示語言。
 3. 轉錄的音訊長度會隨逐字稿一起上傳，網站的使用量儀表板以「影片轉錄」列出：本機 Whisper 記為 US$0；OpenAI 依公開的每分鐘價格估算（見 `app/config.py` 的 `TRANSCRIBE_USD_PER_MINUTE`），實際金額以 OpenAI 帳單為準。
