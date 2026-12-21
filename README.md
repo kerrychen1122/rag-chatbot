@@ -231,6 +231,21 @@ python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基�
 - yt-dlp 若顯示找不到 JavaScript 執行環境的警告，目前仍可下載；日後 YouTube 改版導致下載失敗時，依 yt-dlp 說明安裝 Deno 即可。
 - 下載 YouTube 影片內容可能違反 YouTube 服務條款，請只用於你有權使用的影片。
 
+## 檢索品質評估
+
+```powershell
+python tools/eval_retrieval.py eval/questions.json --docs eval/docs --rerank --out eval/report.md
+```
+
+- `--docs` 底下每個資料夾是一個資料庫，裡面放它的文件。這些文件會匯入一個暫時的 SQLite 資料庫，不會碰到正式資料庫。
+- 題目檔每題寫出答案在哪個檔案（`expect`），必要時再寫正確段落裡的一段文字（`contains`）；`expect` 為 `null` 的題目是資料庫裡沒有答案的題目。格式見工具開頭的說明。
+- 報告內容：
+  - hit@1：正確段落排第一的比例。
+  - hit@4：正確段落在交給 AI 的前 4 段裡的比例。
+  - MRR：正確段落名次倒數的平均。
+  - 0.20～0.70 各個門檻下，有答案的題目被保留幾成、沒答案的題目被擋下幾成。用來檢查門檻設得合不合理。
+- 有 OpenAI 金鑰時，用和正式網站相同的混合檢索，`--rerank` 再加上 AI 重新排序，會花一點錢，報告最後會列出估計金額。`--no-ai` 只測關鍵詞檢索，免費。
+
 ## 自動化測試
 
 ```powershell
@@ -258,6 +273,7 @@ pytest --cov
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
 | `e2e/test_browser.py` | 在真的瀏覽器裡：沒登入會被導到登入頁、密碼錯誤、建資料庫並上傳、勾選後提問得到附出處的回答、找不到時改用 AI 並標註「此為 AI 回復」、上傳照片可以而其他檔案被擋、聊天室只查勾選的資料庫且重新整理後仍保留、Enter 送出與 Shift+Enter 換行、登出 |
+| `test_eval_retrieval.py` | 檢索評估工具：hit@1／hit@4／MRR 的計算、門檻取捨表、只用關鍵詞與加上 AI 重新排序兩種模式、花費估算、題目檔與資料夾的錯誤 |
 | `test_loginguard.py` | 打錯 5 次就暫停（連正確密碼也先擋）、期間過後解除、登入成功歸零、陌生人鎖不住你、同一來源換帳號猜也被擋、偽造 X-Forwarded-For 無效、沒有代理時不讀該標頭、記憶體有上限、新密碼至少 8 字 |
 | `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰、安全標頭與 CSP、頁面沒有內嵌 script／style、HTTPS cookie 設定 |
 
