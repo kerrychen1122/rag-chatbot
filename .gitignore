@@ -37,3 +37,11 @@ __pycache__/
 *.pyc
 .coverage
 htmlcov/
+
+# AI-DLC development records and Claude Code settings: kept on this computer only
+.claude/
+aidlc/
+.aidlc/
+aidlc.settings*.json
+.mcp.json
+.gitattributes
