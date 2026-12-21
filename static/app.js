@@ -263,7 +263,61 @@ $("kb-create-form").addEventListener("submit", async (event) => {
 });
 
 async function loadContent() {
-  [state.docs, state.videos] = await Promise.all([api("/api/documents"), api("/api/videos")]);
+  let queue;
+  [state.docs, state.videos, queue] = await Promise.all([
+    api("/api/documents"), api("/api/videos"),
+    api("/api/video-jobs").catch(() => ({ enabled: false, worker_online: false, jobs: [] })),
+  ]);
+  state.queue = queue;
+}
+
+// Queued videos are handled by the worker on the user's computer: check again every few seconds while the
+// manager is open and something is still waiting, so a finished video appears by itself.
+let queueTimer = null;
+function watchQueue() {
+  clearTimeout(queueTimer);
+  const waiting = (state.queue?.jobs || []).some((j) => j.status !== "failed");
+  if (state.managing === null || !waiting) return;
+  queueTimer = setTimeout(async () => {
+    if (state.managing === null) return;
+    const before = state.videos.length;
+    try {
+      await loadContent();
+      if (state.videos.length !== before) await loadKbs();  // the video counts changed
+      renderKbManager();
+    } catch { /* try again next time */ }
+    watchQueue();
+  }, 8000);
+}
+
+const JOB_STATUS = { queued: "排隊中", working: "你的電腦處理中…", failed: "失敗" };
+
+function renderQueue(kb) {
+  const queue = state.queue || { jobs: [] };
+  const jobs = queue.jobs.filter((j) => j.kb_id === kb.id);
+  $("video-queue").hidden = !jobs.length;
+  const online = queue.worker_online;
+  $("worker-state").textContent = online ? "● worker 在線" : "○ worker 離線：請在你的電腦啟動 worker";
+  $("worker-state").className = `worker-state ${online ? "is-online" : "is-offline"}`;
+  $("job-list").replaceChildren(...jobs.map((job) => {
+    const failed = job.status === "failed";
+    const sub = failed ? `失敗：${job.error || "原因不明"}` : `${JOB_STATUS[job.status] || job.status}・${job.created_at.slice(0, 16).replace("T", " ")}`;
+    const link = el("a", { href: job.url, target: "_blank", rel: "noopener noreferrer", text: `▶ ${job.video_id}` });
+    const btn = el("button", { class: "btn btn-secondary", type: "button", text: failed ? "移除" : "取消",
+                               "aria-label": `${failed ? "移除" : "取消"}排隊影片 ${job.video_id}` });
+    btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/video-jobs/${job.id}`, { method: "DELETE" });
+        setStatus("video-status", failed ? "已移除。" : "已取消排隊。", "msg-success");
+      } catch (err) {
+        setStatus("video-status", `操作失敗：${err.message}`, "msg-error");
+      }
+      await refreshAll();
+    });
+    return el("li", {}, el("span", { class: "item-main" }, link,
+      el("span", { class: `item-sub job-${job.status}`, text: sub })), btn);
+  }));
+  watchQueue();
 }
 
 async function refreshAll() {
@@ -364,6 +418,7 @@ function renderKbManager() {
     docList.append(el("li", {}, el("span", { class: "item-main" }, name, el("span", { class: "item-sub", text: sub })), del));
   }
 
+  renderQueue(kb);
   const videoList = $("video-list");
   videoList.replaceChildren();
   const videos = state.videos.filter((v) => v.kb_id === kb.id);
@@ -472,7 +527,13 @@ $("video-form").addEventListener("submit", async (event) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kb_id: kb.id, url }),
     });
-    setStatus("video-status", `已加入「${result.title}」（字幕：${result.language}），共 ${result.chunks} 個段落。`, "msg-success");
+    if (result.queued) {
+      setStatus("video-status", result.worker_online
+        ? "網站讀不到這部影片，已排進佇列，你的電腦會接手處理，完成後自動出現在清單。"
+        : "網站讀不到這部影片，已排進佇列。你電腦上的 worker 目前離線，啟動後就會開始處理。", "msg-success");
+    } else {
+      setStatus("video-status", `已加入「${result.title}」（字幕：${result.language}），共 ${result.chunks} 個段落。`, "msg-success");
+    }
     input.value = "";
     await refreshAll();
   } catch (err) {

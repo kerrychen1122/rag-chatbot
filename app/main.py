@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from urllib.parse import quote
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import accounts, chats, config, headers, knowledge, llm, qa, requestlog, usage, youtube
+from . import accounts, chats, config, headers, knowledge, llm, qa, requestlog, usage, videojobs, youtube
 
 requestlog.setup_logging()
 log = logging.getLogger("app")
@@ -33,6 +34,8 @@ def _startup() -> None:
     accounts.init()
     if not accounts.list_all():
         log.warning("沒有任何帳號，將無法登入。請在 .env 的 APP_ACCOUNTS 設定第一個（管理員）帳號。")
+    if os.getenv("WORKER_TOKEN", "").strip() and not config.WORKER_TOKEN:
+        log.warning("WORKER_TOKEN 太短（至少 32 個字元），影片 worker 未啟用。")
     if not llm.available():
         log.warning("OPENAI_API_KEY 未設定：資料庫問答可用，但沒有 AI 整理、AI 備援與語意搜尋。")
     else:
@@ -61,6 +64,13 @@ class RequireLogin:
             return await self.app(scope, receive, send)
         path = scope["path"]
         if path in PUBLIC_PATHS or path.startswith("/static/"):
+            return await self.app(scope, receive, send)
+        if path.startswith("/api/worker/"):
+            # The video worker on the user's computer: its own token, never a login session.
+            auth = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
+            if not videojobs.check_token(auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""):
+                return await JSONResponse({"error": "worker 通行碼不正確，或網站沒有啟用 worker。"},
+                                          status_code=401)(scope, receive, send)
             return await self.app(scope, receive, send)
 
         session = scope["session"]
@@ -293,6 +303,14 @@ def add_video(body: VideoBody, request: Request):
     try:
         return knowledge.add_video(_account(request), body.kb_id, body.url, meter)
     except (knowledge.UploadError, youtube.VideoError) as exc:
+        # Blocked by YouTube (cloud servers are) or no subtitles: the user's own computer can do it.
+        if videojobs.worker_enabled() and isinstance(exc.__cause__, (youtube.Blocked, youtube.NoSubtitles)):
+            try:
+                job = videojobs.enqueue(_account(request), body.kb_id, body.url)
+            except (videojobs.JobError, youtube.VideoError) as queue_exc:
+                return JSONResponse({"error": str(queue_exc)}, status_code=400)
+            return JSONResponse({"queued": True, "job": job, "worker_online": videojobs.worker_online()},
+                                status_code=202)
         return JSONResponse({"error": str(exc)}, status_code=400)
     except Exception:
         log.exception("add video failed")
@@ -346,6 +364,63 @@ def video_transcript(row_id: int, request: Request):
     if transcript is None:
         return JSONResponse({"error": "找不到這部影片，可能已被刪除。"}, status_code=404)
     return transcript
+
+
+# ---------- video queue: the user's side ----------
+
+@app.get("/api/video-jobs")
+def list_video_jobs(request: Request):
+    return {"enabled": videojobs.worker_enabled(), "worker_online": videojobs.worker_online(),
+            "jobs": videojobs.list_jobs(_account(request))}
+
+
+@app.delete("/api/video-jobs/{job_id}")
+def delete_video_job(job_id: int, request: Request):
+    if not videojobs.delete_job(_account(request), job_id):
+        return JSONResponse({"error": "找不到這個排隊項目，可能已處理完成。"}, status_code=404)
+    return {"ok": True}
+
+
+# ---------- video queue: the worker on the user's computer (token checked by RequireLogin) ----------
+
+@app.post("/api/worker/claim")
+def worker_claim():
+    return {"job": videojobs.claim()}
+
+
+class WorkerDoneBody(BaseModel):
+    title: str = ""
+    language: str = ""
+    duration: float | None = None
+    lines: list[tuple[float, str]] = []
+    transcription: TranscriptionUsage | None = None
+
+
+@app.post("/api/worker/jobs/{job_id}/done")
+def worker_done(job_id: int, body: WorkerDoneBody):
+    try:
+        video = videojobs.complete(job_id, usage.Meter, (body.language, body.lines), body.title, body.duration,
+                                   body.transcription.model_dump() if body.transcription else None)
+    except LookupError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    except videojobs.JobError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception:
+        log.exception("worker done failed")
+        videojobs.fail(job_id, "網站儲存影片時發生錯誤，請刪除後重新加入。")
+        return JSONResponse({"error": "網站儲存影片時發生錯誤。"}, status_code=500)
+    return video
+
+
+class WorkerFailBody(BaseModel):
+    error: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/worker/jobs/{job_id}/fail")
+def worker_fail(job_id: int, body: WorkerFailBody):
+    if not videojobs.fail(job_id, body.error):
+        return JSONResponse({"error": "這個工作已被取消。"}, status_code=404)
+    return {"ok": True}
 
 
 @app.delete("/api/videos/{row_id}")

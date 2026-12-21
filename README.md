@@ -48,7 +48,7 @@ flowchart LR
 
 ## 功能詳細
 
-- **分帳號、自建資料庫**：每個帳號有自己的資料庫和文件，彼此看不到。資料庫由使用者自行新增、刪除（每個帳號最多 3 個，名稱不可重複），登出再登入後仍然存在。每個資料庫有自己的管理視窗，分成「📄 文件」「🎬 影片」「⚙ 設定」三塊：文件可上傳 PDF、Word（.docx）、TXT、MD，以及 JPG／PNG／WEBP 照片（照片由 OpenAI 讀出文字與內容後建立索引，需要金鑰）（原始檔也會保存，點檔名即可開啟）；影片可貼上 YouTube 網址，系統讀取影片字幕建立索引（每個資料庫最多 30 部；沒有字幕的影片，或部署在雲端時被 YouTube 封鎖，可改用下方「從你的電腦加入 YouTube 影片」的匯入工具，由 AI 聽音訊轉成逐字稿）。影片旁的「逐字稿」按鈕可看完整逐字稿，點時間即從該處播放，也能一鍵複製全文；設定可調整這個資料庫的相關度門檻，以及「無資料時用 AI 回復」開關。
+- **分帳號、自建資料庫**：每個帳號有自己的資料庫和文件，彼此看不到。資料庫由使用者自行新增、刪除（每個帳號最多 3 個，名稱不可重複），登出再登入後仍然存在。每個資料庫有自己的管理視窗，分成「📄 文件」「🎬 影片」「⚙ 設定」三塊：文件可上傳 PDF、Word（.docx）、TXT、MD，以及 JPG／PNG／WEBP 照片（照片由 OpenAI 讀出文字與內容後建立索引，需要金鑰）（原始檔也會保存，點檔名即可開啟）；影片可貼上 YouTube 網址，系統讀取影片字幕建立索引（每個資料庫最多 30 部；沒有字幕的影片，或部署在雲端時被 YouTube 封鎖，會排進佇列，由你電腦上的 worker 讀字幕或用本機 Whisper 轉成逐字稿，見下方「從你的電腦加入 YouTube 影片」）。影片旁的「逐字稿」按鈕可看完整逐字稿，點時間即從該處播放，也能一鍵複製全文；設定可調整這個資料庫的相關度門檻，以及「無資料時用 AI 回復」開關。
 - **聊天室與對話紀錄**：在左側資料庫下方的「💬 聊天室」區塊自行新增聊天室（每個帳號最多 4 個，新聊天室預設不勾選任何資料庫），點選聊天室後可在底下勾選這個聊天室要查詢的資料庫（可多選），也可以改名或刪除。聊天室是對話視窗樣式（你的問題在右、Chatbot 在左，附時間）。紀錄以日期為單位（台灣時間）：左側「📅 聊天紀錄」列出有對話的日期，點一下就看那天的紀錄；新問題一律記在今天，同一天內可以接著追問（會參考最近 20 輪問答）。每天的紀錄可以用「刪除這天紀錄」刪除。日期列表上方的搜尋框可以搜尋所有聊天室、所有日期的紀錄，點結果會跳到那則訊息並標示出來。
 - **推薦問題**：聊天室當天還沒對話時，最上方會排出 3～5 個建議問題（AI 依勾選的各資料庫內容產生，輪流挑選），點一下就直接提問。文件或影片有變動時會自動重新產生。
 - **查詢改寫與重新排序**：追問（例如「那要怎麼預防？」）會先由 AI 改寫成完整的問題並補上關鍵詞再搜尋；搜尋出的 10 段候選內容，再由 AI 依「對回答有多大幫助」評 0～10 分重新排序，最好的 4 段才交給 AI 回答。回答上方會註明改寫後的查詢，出處會顯示 AI 評分。
@@ -175,22 +175,57 @@ Render 會直接從 GitHub 讀取程式並用 `Dockerfile` 建置，自動提供
 
 ## 從你的電腦加入 YouTube 影片
 
-YouTube 會封鎖大部分雲端主機（包括 Render）的 IP，所以線上網站貼網址加入影片時可能會被擋。這時改在你自己的電腦執行匯入工具 `tools/import_video.py`，家用網路不會被擋，讀到的內容再上傳到網站，存法和網站自己讀的影片完全相同：
+YouTube 會封鎖大部分雲端主機（包括 Render）的 IP，所以線上網站自己讀不到影片字幕。這部分改由你的電腦處理：家用網路不會被擋，讀到的內容再傳回網站，存法和網站自己讀的影片完全相同。
 
-1. 先讀影片字幕（中文優先，其次英文）。有字幕就直接用，不花錢。
-2. 沒有字幕（或加上 `--audio`）：用 yt-dlp 下載音訊、ffmpeg 切成每段 60 秒，交給 OpenAI 轉成逐字稿，每段的開始時間就是出處的時間點。OpenAI 依音訊長度計費。
-3. 用你的帳號登入網站，上傳到指定的資料庫。
+### 方式一：worker（建議）
 
-```powershell
-pip install -r requirements-tools.txt
+在網站照常貼網址。網站讀不到的影片（被 YouTube 擋，或影片沒有字幕）會排進佇列；你電腦上的 worker 每 15 秒問網站一次有沒有新工作，處理完就傳回去，影片會自動出現在清單。
+
 ```
+網站（Render）                         你的電腦（worker）
+ 貼網址 → 讀不到 → 排進佇列   ←── 每 15 秒：有工作嗎？（只往外連）
+                              ──→ 工作：影片 X
+                                      讀字幕，或下載音訊 → Whisper（GPU）轉逐字稿
+ 存成影片、從佇列移除          ←── 逐字稿＋時間點
+```
+
+- worker 只會**往外**連網站：不需要固定 IP、路由器 Port Forwarding、公開你的 IP 或 Cloudflare Tunnel。
+- 同一個工作只會被領走一次（資料庫以「`status = 'queued'` 才改成處理中」一步完成，SQLite 和 PostgreSQL 都適用）。worker 中途關掉時，工作 30 分鐘後會退回佇列重做，最多 2 次。
+- 沒有排隊工作時，worker 的詢問不會查資料庫（網站記在記憶體裡），Neon 資料庫可以照常休眠。
+- 每個帳號最多 5 部影片同時排隊。影片管理視窗會顯示每部的狀態（排隊中／處理中／失敗與原因）和 worker 是否在線，可以取消或移除。
+
+設定步驟：
+
+1. 產生一組通行碼（至少 32 個字元）：
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+2. 在 Render 的 **Environment** 加上 `WORKER_TOKEN`＝這組通行碼；也寫進你電腦專案的 `.env`（`WORKER_TOKEN=...`）。沒設定時網站維持原本行為（被擋就顯示錯誤）。
+3. 安裝 worker 需要的套件（含本機 Whisper 和 CUDA 函式庫，約 2 GB，不用另外安裝 CUDA）：
+   ```powershell
+   pip install -r requirements-whisper.txt
+   ```
+4. 啟動 worker（第一次會下載 Whisper 模型，約 1.6 GB）：
+   ```powershell
+   python tools/import_video.py --worker --site https://rag-chatbot-byg2.onrender.com
+   ```
+
+### 方式二：一次加一部
+
 ```powershell
 python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基法 --site https://rag-chatbot-byg2.onrender.com
 ```
 
-- 帳號密碼從 `RAG_USERNAME`／`RAG_PASSWORD` 讀取，沒設定時會詢問（密碼輸入不顯示）。`--site` 也可以用 `RAG_SITE` 設定，省略時是本機 `http://127.0.0.1:8765`。
-- AI 轉錄需要 `OPENAI_API_KEY`（從環境變數或 `.env` 讀取），模型預設 `gpt-transcribe`，可用 `TRANSCRIBE_MODEL` 更換。`--lang zh` 可提示語言。
-- 轉錄的音訊長度會隨逐字稿一起上傳，網站的使用量儀表板以「影片轉錄」列出估算費用（依 OpenAI 公開的每分鐘價格，見 `app/config.py` 的 `TRANSCRIBE_USD_PER_MINUTE`）。實際金額以 OpenAI 帳單為準。
+用你的帳號登入（從 `RAG_USERNAME`／`RAG_PASSWORD` 讀取，沒設定時會詢問，密碼輸入不顯示），加到 `--kb` 指定的資料庫。`--site` 也可以用 `RAG_SITE` 設定，省略時是本機 `http://127.0.0.1:8765`。
+
+### 兩種方式共通
+
+1. 先讀影片字幕（中文優先，其次英文）。有字幕就直接用。
+2. 沒有字幕（或加上 `--audio`）：用 yt-dlp 下載音訊，由 **本機 Whisper**（faster-whisper，模型預設 `large-v3-turbo`）在你的 NVIDIA GPU 上轉成逐字稿，**不花錢**。每句話都有自己的時間點；中文會提示 Whisper 用繁體字和標點。RTX 4070 Ti 上 1 分鐘的影片約 5 秒轉完。
+   - 沒有可用的 GPU 時自動改用 CPU（較慢）。`WHISPER_MODEL` 可換模型（例如 `small` 較快、較不準），`WHISPER_DEVICE=cpu` 強制用 CPU。
+   - 也可以加 `--engine openai`（或 `TRANSCRIBE_ENGINE=openai`）改用 OpenAI 轉錄：需要 `OPENAI_API_KEY`，依音訊長度計費，模型預設 `gpt-transcribe`（`TRANSCRIBE_MODEL` 可換），音訊切成每段 60 秒。
+   - `--lang zh` 可提示語言。
+3. 轉錄的音訊長度會隨逐字稿一起上傳，網站的使用量儀表板以「影片轉錄」列出：本機 Whisper 記為 US$0；OpenAI 依公開的每分鐘價格估算（見 `app/config.py` 的 `TRANSCRIBE_USD_PER_MINUTE`），實際金額以 OpenAI 帳單為準。
 - yt-dlp 若顯示找不到 JavaScript 執行環境的警告，目前仍可下載；日後 YouTube 改版導致下載失敗時，依 yt-dlp 說明安裝 Deno 即可。
 - 下載 YouTube 影片內容可能違反 YouTube 服務條款，請只用於你有權使用的影片。
 
@@ -213,7 +248,8 @@ pytest --cov
 | `test_text.py` | 切段（500 字、重疊 100）、關鍵詞、語意分數換算、YouTube 網址、設定解析 |
 | `test_accounts.py` | 密碼雜湊、登入、主帳號保護、刪除帳號連帶清除資料 |
 | `test_knowledge.py` | 資料庫上限、各種檔案匯入與拒絕、混合檢索、帳號隔離、摘要、影片、匯入工具送來的逐字稿驗證 |
-| `test_import_video.py` | 匯入工具：有字幕不花錢、沒字幕改 AI 轉錄、每段時間點、失敗重試、先登入再下載、用真的 ffmpeg 切音訊 |
+| `test_import_video.py` | 匯入工具與 worker：有字幕直接用、沒字幕改本機 Whisper（GPU，失敗改 CPU）或 OpenAI 轉錄、每句時間點、繁體中文提示、失敗重試、先登入再下載、用真的 ffmpeg 解碼與切音訊；worker 領工作、回報成功與失敗、網站連不到時逐步拉長等待、通行碼錯誤就停止 |
+| `test_videojobs.py` | 影片佇列：被擋或沒字幕的影片排隊、各種上限與重複、worker 通行碼、同一工作只交給一個 worker、閒置時不查資料庫、卡住的工作退回或放棄、取消、刪資料庫／帳號連帶清除、本機轉錄記為 US$0 |
 | `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
@@ -301,7 +337,7 @@ app/
   main.py        FastAPI：頁面、API、登入保護
 static/          前端（login.html、login.js、index.html、app.js、avatar.js、app.css）
 tests/           pytest 測試（OpenAI 以 fakes.py 取代）
-tools/           import_video.py（從你的電腦加入 YouTube 影片）、smoke_test.py（冒煙測試）、migrate_to_postgres.py
+tools/           import_video.py（從你的電腦加入 YouTube 影片，或以 --worker 處理網站上排隊的影片）、smoke_test.py（冒煙測試）、migrate_to_postgres.py
 .github/         GitHub Actions（test.yml）與 Dependabot 設定
 run.py           一個指令啟動
 data/            執行後產生的本機資料庫（不進版本控制）

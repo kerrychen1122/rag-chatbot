@@ -1,0 +1,6 @@
+# The video worker / import tool with local Whisper transcription on an NVIDIA GPU (free; see README).
+# Not needed by the website or the tests. The CUDA libraries come as pip packages, so no CUDA install is needed.
+-r requirements-tools.txt
+faster-whisper==1.2.1
+nvidia-cublas-cu12==12.9.2.10; platform_system != "Darwin"
+nvidia-cudnn-cu12==9.29.0.40; platform_system != "Darwin"

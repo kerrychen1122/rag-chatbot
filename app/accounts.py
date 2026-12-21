@@ -191,7 +191,7 @@ def update_flags(account_id: str, acting_id: str, disabled: bool | None = None, 
 def delete(account_id: str, acting_id: str) -> None:
     """Delete an account and everything it owns (knowledge bases, documents, chat rooms, records, usage)."""
     from .chats import chat_rooms, conversations, messages
-    from .knowledge import chunks, documents, knowledge_bases, video_chunks, videos
+    from .knowledge import chunks, documents, knowledge_bases, video_chunks, video_jobs, videos
     from .usage import usage_events
 
     if account_id == owner_id():
@@ -211,6 +211,7 @@ def delete(account_id: str, acting_id: str) -> None:
             sa_delete(video_chunks).where(video_chunks.c.kb_id.in_(kb_ids)),
             sa_delete(documents).where(documents.c.kb_id.in_(kb_ids)),
             sa_delete(videos).where(videos.c.kb_id.in_(kb_ids)),
+            sa_delete(video_jobs).where(video_jobs.c.account_id == account_id),
             sa_delete(knowledge_bases).where(knowledge_bases.c.account_id == account_id),
             sa_delete(usage_events).where(usage_events.c.account_id == account_id),
             sa_delete(accounts).where(accounts.c.id == account_id),

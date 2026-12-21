@@ -98,6 +98,20 @@ video_chunks = Table(
     Column("embedding", LargeBinary),
 )
 
+# Videos waiting for the user's own computer to read or transcribe them (see videojobs.py).
+video_jobs = Table(
+    "video_jobs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("account_id", String(64), nullable=False, index=True),
+    Column("kb_id", Integer, ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("video_id", String(20), nullable=False),
+    Column("status", String(10), nullable=False, index=True),  # queued / working / failed
+    Column("error", String(500)),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("created_at", String(40), nullable=False),
+    Column("claimed_at", Integer),  # unix seconds, to find jobs whose worker stopped
+)
+
 _engine = None
 _lock = threading.Lock()  # SQLite allows one writer at a time
 
@@ -274,6 +288,7 @@ def delete_kb(account_id: str, kb_id) -> bool:
         conn.execute(delete(documents).where(documents.c.kb_id == kb["id"]))
         conn.execute(delete(video_chunks).where(video_chunks.c.kb_id == kb["id"]))
         conn.execute(delete(videos).where(videos.c.kb_id == kb["id"]))
+        conn.execute(delete(video_jobs).where(video_jobs.c.kb_id == kb["id"]))
         conn.execute(delete(knowledge_bases).where(knowledge_bases.c.id == kb["id"]))
     return True
 

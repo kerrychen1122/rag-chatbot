@@ -32,7 +32,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import delete, text  # noqa: E402
 
-from app import accounts, chats, config, knowledge, llm, main  # noqa: E402
+from app import accounts, chats, config, knowledge, llm, main, videojobs  # noqa: E402
 
 from .fakes import FakeAI  # noqa: E402
 
@@ -62,6 +62,7 @@ def clean_db():
                 conn.execute(delete(table))
     accounts.init()
     knowledge._query_cache.clear()
+    videojobs._maybe_pending, videojobs._worker_seen = True, 0.0  # the queue's in-memory state
     yield
 
 

@@ -55,6 +55,13 @@ RELEVANCE_THRESHOLD = _float("RELEVANCE_THRESHOLD", 0.4)
 # Render sets RENDER_GIT_COMMIT; elsewhere set APP_VERSION. Empty = no header.
 APP_VERSION = (os.getenv("APP_VERSION") or os.getenv("RENDER_GIT_COMMIT") or "").strip()[:12]
 
+# Shared secret of the video worker (tools/import_video.py --worker on the user's computer), sent as
+# "Authorization: Bearer <token>". Empty = no worker: videos YouTube blocks are refused as before.
+# At least 32 characters, e.g. python -c "import secrets; print(secrets.token_urlsafe(32))".
+WORKER_TOKEN = os.getenv("WORKER_TOKEN", "").strip()
+if len(WORKER_TOKEN) < 32:
+    WORKER_TOKEN = ""
+
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8765"))
 
@@ -90,6 +97,7 @@ TRANSCRIBE_USD_PER_MINUTE = {
     "gpt-4o-transcribe": 0.006,
     "gpt-4o-mini-transcribe": 0.003,
     "whisper-1": 0.006,
+    "whisper-local": 0.0,  # Whisper on the user's own GPU (the import tool's default): free
 }
 TTS_USD_PER_CHAR =_float("TTS_USD_PER_CHAR", 0.00006)  # roughly US$0.015 per minute of Chinese speech
 SESSION_IDLE_SECONDS = 8 * 60 * 60

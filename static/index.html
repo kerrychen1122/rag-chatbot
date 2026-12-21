@@ -184,8 +184,12 @@
         <input id="video-url" type="text" placeholder="貼上 YouTube 影片網址" autocomplete="off" required>
         <button class="btn" type="submit" id="video-btn">加入影片</button>
       </form>
-      <p class="hint">系統會讀取影片的字幕來回答問題（優先中文，其次英文），沒有字幕的影片無法加入。出處會附上影片連結，直接跳到對應的時間點。</p>
+      <p class="hint">系統會讀取影片的字幕來回答問題（優先中文，其次英文）。網站讀不到的影片（YouTube 擋住雲端主機，或影片沒有字幕）會排進佇列，由你電腦上的 worker 讀字幕或用 Whisper 轉成逐字稿。出處會附上影片連結，直接跳到對應的時間點。</p>
       <p id="video-status" class="pane-status" role="status" aria-live="polite"></p>
+      <div id="video-queue" hidden>
+        <p class="queue-head"><span>排隊中的影片</span><span id="worker-state" class="worker-state"></span></p>
+        <ul class="doc-list" id="job-list"></ul>
+      </div>
       <ul class="doc-list" id="video-list"></ul>
     </section>
 
