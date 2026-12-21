@@ -35,8 +35,8 @@ class Blocked(VideoError):
 
 BLOCKED_MESSAGE = ("YouTube 封鎖了這台伺服器讀取字幕（雲端主機的 IP 大多會被 YouTube 擋）。"
                    "請改用本機匯入工具：在你的電腦執行 python tools/import_video.py <影片網址> --kb <資料庫名稱>"
-                   "（說明見 README「從你的電腦加入 YouTube 影片」）。")
-_USE_TOOL = "可改用本機匯入工具 tools/import_video.py，由 AI 聽音訊轉成逐字稿後加入（說明見 README）。"
+                   "（說明見 docs/videos.md）。")
+_USE_TOOL = "可改用本機匯入工具 tools/import_video.py，由 AI 聽音訊轉成逐字稿後加入（說明見 docs/videos.md）。"
 NO_SUBTITLES_MESSAGE = "這部影片沒有任何字幕，網站無法直接加入。" + _USE_TOOL
 
 

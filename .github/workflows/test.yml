@@ -116,7 +116,7 @@ jobs:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
           if [ -z "$HOOK" ]; then
-            echo "::warning::RENDER_DEPLOY_HOOK_URL is not set: skipping deploy (see README → CI/CD)."
+            echo "::warning::RENDER_DEPLOY_HOOK_URL is not set: skipping deploy (see docs/development.md → CI/CD)."
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
