@@ -340,3 +340,18 @@ def test_startup_hook_initialises_everything(monkeypatch):
     main._startup()
     main._backfill()
     assert "backfill" in calls
+
+
+def test_the_upload_form_allows_what_the_server_accepts():
+    """The browser checks the file type before uploading: it must allow every type the server takes
+    (it once refused photos the server reads)."""
+    import re
+
+    from app import config
+
+    script = (config.BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
+    listed = re.search(r"const UPLOAD_TYPES = \[([^\]]*)\]", script).group(1)
+    assert set(re.findall(r'"(\.[a-z]+)"', listed)) == config.ALLOWED_EXTENSIONS
+    picker = (config.BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
+    accept = re.search(r'id="upload-file" type="file" accept="([^"]*)"', picker).group(1)
+    assert set(accept.split(",")) == config.ALLOWED_EXTENSIONS

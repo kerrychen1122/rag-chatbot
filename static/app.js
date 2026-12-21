@@ -476,6 +476,9 @@ $("settings-form").addEventListener("submit", async (event) => {
   }
 });
 
+// Must match the server's config.ALLOWED_EXTENSIONS (a test checks they agree).
+const UPLOAD_TYPES = [".pdf", ".docx", ".txt", ".md", ".jpg", ".jpeg", ".png", ".webp"];
+
 $("upload-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const kb = managedKb();
@@ -484,7 +487,9 @@ $("upload-form").addEventListener("submit", async (event) => {
   if (!kb) return;
   if (!file) return setStatus("upload-status", "請選擇檔案。", "msg-error");
   const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-  if (![".pdf", ".txt", ".md"].includes(ext)) return setStatus("upload-status", "只支援 PDF、TXT、MD 檔案。", "msg-error");
+  if (!UPLOAD_TYPES.includes(ext)) {
+    return setStatus("upload-status", "只支援 PDF、Word（.docx）、TXT、MD，以及 JPG／PNG／WEBP 照片。", "msg-error");
+  }
   if (file.size > 20 * 1024 * 1024) return setStatus("upload-status", "檔案超過 20 MB 上限。", "msg-error");
 
   const form = new FormData();
