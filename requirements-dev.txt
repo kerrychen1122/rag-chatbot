@@ -2,5 +2,8 @@
 -r requirements-tools.txt
 pytest==9.2.0
 pytest-cov==7.1.0
+# Browser tests (tests/e2e); the browser itself: python -m playwright install chromium
+playwright==1.66.1
+pytest-playwright==0.10.0
 ruff==0.17.8
 pip-audit==2.10.1

@@ -233,12 +233,14 @@ python tools/import_video.py "https://www.youtube.com/watch?v=..." --kb 勞基�
 
 ```powershell
 pip install -r requirements-dev.txt
+python -m playwright install chromium   # 瀏覽器測試用，只要裝一次（約 150 MB）
 ruff check app tests tools run.py
 pytest --cov
 ```
 
 - 不需要 `.env`、OpenAI 金鑰或網路：測試會用暫存的 SQLite 資料庫與兩個測試帳號，OpenAI、YouTube、天氣服務都以替身取代（`tests/fakes.py`）。
 - 覆蓋率低於 80% 時 `pytest --cov` 會失敗。
+- `tests/e2e` 是瀏覽器測試：用 Playwright 開真的 Chromium 操作網頁（登入、建資料庫、上傳、勾選、提問、看出處與 AI 回復標註），測的是 `static/` 的 JavaScript，API 測試碰不到這部分。網站在測試程序裡另開一個本機連接埠，用同一個暫存資料庫和 AI 替身。沒裝 Chromium 時會自動略過；CI 設了 `E2E_REQUIRED=1`，缺瀏覽器就直接失敗。只跑這部分：`pytest tests/e2e`，想看到瀏覽器畫面加 `--headed`。
 - 想用 PostgreSQL 跑同一套測試：設定 `TEST_DATABASE_URL` 指向一個**空的、可以丟棄的**資料庫（每個測試前會清空所有資料表，絕對不要指向 Neon 正式資料庫）。
 - 確認測試真的有效：故意把三處程式改壞（拿掉登入檢查、拿掉帳號隔離、讓「關閉 AI 備援」失效），三次都有測試失敗。
 - Docker 映像的冒煙測試可在本機手動跑：`python tools/smoke_test.py http://127.0.0.1:8765`（加 `--login` 會再用 `SMOKE_USERNAME`／`SMOKE_PASSWORD` 測登入流程）。
@@ -253,6 +255,7 @@ pytest --cov
 | `test_llm.py` | AI 回應解析、NOT_FOUND 處理、天氣工具呼叫、錯誤分類 |
 | `test_qa.py` | 資料庫回答、AI 備援與標註、關閉備援的資料庫、門檻、追問改寫、語音校正 |
 | `test_api.py` | 每組 API 的正常與錯誤情況、NDJSON 串流、請求編號、版本標頭 |
+| `e2e/test_browser.py` | 在真的瀏覽器裡：沒登入會被導到登入頁、密碼錯誤、建資料庫並上傳、勾選後提問得到附出處的回答、找不到時改用 AI 並標註「此為 AI 回復」、上傳照片可以而其他檔案被擋、聊天室只查勾選的資料庫且重新整理後仍保留、Enter 送出與 Shift+Enter 換行、登出 |
 | `test_security.py` | 未登入一律 401、閒置逾時、停用即登出、管理 API 403、跨帳號一律 404、SQL 萬用字元、上傳檔不會被當成 HTML、前端不用 innerHTML、原始碼沒有金鑰、安全標頭與 CSP、頁面沒有內嵌 script／style、HTTPS cookie 設定 |
 
 ## CI/CD

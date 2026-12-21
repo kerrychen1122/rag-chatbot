@@ -41,12 +41,15 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - name: Install
         run: pip install -r requirements-dev.txt
+      - name: Install Chromium for the browser tests
+        run: python -m playwright install --with-deps chromium
       - name: Lint
         run: ruff check app tests tools run.py
       - name: Test (coverage must stay at 80% or more)
         # No secrets are needed: the OpenAI client is replaced by a fake, the database is a throwaway one.
         env:
           TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://postgres:ci-only-password@127.0.0.1:5432/rag_test' || '' }}
+          E2E_REQUIRED: "1"  # the browser tests must run here, never be skipped
         run: pytest --cov --cov-report=term
 
   docker:

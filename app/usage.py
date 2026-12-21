@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import Column, Float, Integer, String, Table, select
 
@@ -32,8 +32,14 @@ usage_events = Table(
 )
 
 
+def _utcnow() -> datetime:
+    """The UTC time without a zone: stored times are compared as text, so their format must not change
+    (no "+00:00"). Replaces datetime.utcnow(), deprecated since Python 3.12."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def _now() -> str:
-    return datetime.utcnow().isoformat(timespec="seconds")
+    return _utcnow().isoformat(timespec="seconds")
 
 
 def estimate_cost(model: str | None, input_tokens: int, output_tokens: int) -> float:
@@ -96,7 +102,7 @@ KIND_LABELS = {
 def summary(account_id: str, days: int = 14) -> dict:
     """Totals and a per-day series (Taiwan dates) for the last `days` days."""
     days = max(1, min(int(days), 90))
-    today = (datetime.utcnow() + TAIPEI_OFFSET).date()
+    today = (_utcnow() + TAIPEI_OFFSET).date()
     start_day = today - timedelta(days=days - 1)
     since = (datetime.combine(start_day, datetime.min.time()) - TAIPEI_OFFSET).isoformat(timespec="seconds")
     with engine().connect() as conn:

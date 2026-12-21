@@ -2,8 +2,8 @@
 testpaths = ["tests"]
 addopts = "-q -p no:cacheprovider"
 filterwarnings = [
-    # FastAPI's on_event is deprecated but still supported; the app keeps it for now.
-    "ignore:\\s*on_event is deprecated:DeprecationWarning",
+    # Raised by pytest-base-url (a pytest-playwright dependency), not by this project's code.
+    "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
 ]
 
 [tool.coverage.run]

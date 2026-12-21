@@ -7,6 +7,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -24,10 +25,6 @@ log = logging.getLogger("app")
 STATIC_DIR = config.BASE_DIR / "static"
 PUBLIC_PATHS = {"/login", "/api/login"}
 
-app = FastAPI(title="RAG Chatbot", docs_url=None, redoc_url=None)
-
-
-@app.on_event("startup")
 def _startup() -> None:
     knowledge.init_db()
     chats.init_schema()
@@ -48,6 +45,16 @@ def _backfill() -> None:
         knowledge.backfill_embeddings()
     except Exception:
         log.exception("semantic vector backfill failed")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Runs once when the server starts (replaces @app.on_event("startup"), deprecated in FastAPI)."""
+    await run_in_threadpool(_startup)
+    yield
+
+
+app = FastAPI(title="RAG Chatbot", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
 # ---------- login protection (default deny) ----------

@@ -1125,6 +1125,14 @@ async function* readEvents(res) {
   if (buffer.trim()) yield JSON.parse(buffer);
 }
 
+// Enter sends, Shift+Enter starts a new line, as the placeholder says. While an input method is still
+// composing (注音 / 倉頡 candidates), Enter picks the candidate and must not send.
+$("question").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!$("ask-btn").disabled) $("ask-form").requestSubmit();
+});
+
 $("ask-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (state.streaming) return;
