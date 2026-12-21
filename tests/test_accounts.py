@@ -53,8 +53,8 @@ def test_disabled_account_cannot_log_in():
 def test_create_account_validation():
     with pytest.raises(accounts.AccountError, match="帳號名稱"):
         accounts.create("bad name!", "pass-123")
-    with pytest.raises(accounts.AccountError, match="至少要 6"):
-        accounts.create("bob", "12345")
+    with pytest.raises(accounts.AccountError, match="至少要 8"):
+        accounts.create("bob", "1234567")
     with pytest.raises(accounts.AccountError, match="太長"):
         accounts.create("bob", "x" * 101)
     with pytest.raises(accounts.AccountError, match="已經有人使用"):

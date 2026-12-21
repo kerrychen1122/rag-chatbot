@@ -26,7 +26,8 @@ from .knowledge import _lock, engine, metadata
 log = logging.getLogger("accounts")
 
 PBKDF2_ROUNDS = 200_000
-MIN_PASSWORD = 6
+MIN_PASSWORD = 8  # for new passwords; an older, shorter one still logs in until it is changed
+WRONG_CREDENTIALS = "帳號或密碼不正確。"
 USERNAME_RE = re.compile(r"^[\w.\-@一-鿿]{1,30}$")
 
 accounts = Table(
@@ -111,7 +112,7 @@ def authenticate(username: str, password: str) -> tuple[dict | None, str | None]
         if _verify(password, row["password_hash"]) and match is None:
             match = row
     if match is None:
-        return None, "帳號或密碼不正確。"
+        return None, WRONG_CREDENTIALS
     if match["disabled"]:
         return None, "這個帳號已被停用，請聯絡管理員。"
     with _lock, engine().begin() as conn:

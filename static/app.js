@@ -1730,8 +1730,8 @@ $("password-cancel").addEventListener("click", () => $("password-dialog").close(
 $("password-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const password = $("password-new").value;
-  if (password.length < 6) {
-    $("password-error").textContent = "密碼至少要 6 個字元。";
+  if (password.length < 8) {
+    $("password-error").textContent = "密碼至少要 8 個字元。";
     return;
   }
   try {

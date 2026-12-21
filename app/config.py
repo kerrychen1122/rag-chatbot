@@ -44,6 +44,9 @@ SESSION_SECRET = os.getenv("SESSION_SECRET") or secrets.token_hex(32)
 # The login cookie is only sent over HTTPS, and browsers are told to always use HTTPS (HSTS).
 # On by default on Render (which sets RENDER and serves HTTPS); off locally, where the site is http://127.0.0.1.
 HTTPS_ONLY = _flag("HTTPS_ONLY", bool(os.getenv("RENDER")))
+# Behind a proxy that adds the visitor's address to X-Forwarded-For (Render does). Only then is that
+# header read, for the login attempt limits; otherwise anyone could send it and pick their own address.
+BEHIND_PROXY = _flag("BEHIND_PROXY", bool(os.getenv("RENDER")))
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")

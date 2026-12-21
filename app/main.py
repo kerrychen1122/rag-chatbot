@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import accounts, chats, config, headers, knowledge, llm, qa, requestlog, usage, videojobs, youtube
+from . import accounts, chats, config, headers, knowledge, llm, loginguard, qa, requestlog, usage, videojobs, youtube
 
 requestlog.setup_logging()
 log = logging.getLogger("app")
@@ -146,10 +146,20 @@ class LoginBody(BaseModel):
 async def login(body: LoginBody, request: Request):
     if not body.username.strip() or not body.password:
         return JSONResponse({"error": "請輸入帳號和密碼。"}, status_code=400)
+    address = loginguard.client_address(request.scope)
+    wait = loginguard.retry_after(body.username, address)
+    if wait:  # checked before the password, so a locked guesser learns nothing more
+        minutes = max(1, -(-wait // 60))
+        log.warning("登入嘗試過多，暫停 %d 秒：帳號 %r，來源 %s", wait, body.username[:60], address)
+        return JSONResponse({"error": f"登入失敗次數太多，請 {minutes} 分鐘後再試。"}, status_code=429,
+                            headers={"Retry-After": str(wait)})
     # The account is identified by the username + password pair (several accounts may share a username).
     match, error = await run_in_threadpool(accounts.authenticate, body.username, body.password)
     if match is None:
+        if error == accounts.WRONG_CREDENTIALS:
+            loginguard.record_failure(body.username, address)
         return JSONResponse({"error": error}, status_code=401)
+    loginguard.record_success(body.username, address)
     request.session.clear()
     request.session["account"] = match["id"]
     request.session["user"] = match["username"]
