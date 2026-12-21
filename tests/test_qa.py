@@ -60,6 +60,23 @@ def test_kb_answer_with_sources(ai):
     assert "label" not in done
 
 
+def test_a_passage_cited_in_chinese_brackets_is_still_listed(ai):
+    """The AI was told to write [2] but sometimes writes 【2】; the cited passage must not disappear."""
+    assert qa._cited("可以【2】，也見 [3] 與【 1 】。") == {1, 2, 3}
+    assert qa._cited("第 2 條、[a]、2024 年") == set()
+
+    kb = _labor_kb()  # threshold 0.40
+    turn = qa.prepare("acct1", _room([kb["id"]]), QUESTION, None)
+    passages = [{"kb_id": kb["id"], "kb_name": "勞基法", "file_name": f"{n}.txt", "text": "加班費", "score": score}
+                for n, score in [("above", 0.9), ("below", 0.1), ("uncited", 0.1)]]
+    ai.replies["grounded"] = "可以，前兩小時加給三分之一【2】。"
+    answer = qa._answer_from(turn, QUESTION, [], passages, [])
+    with pytest.raises(StopIteration) as stop:
+        while True:
+            next(answer)
+    assert [s["file_name"] for s in stop.value.value["sources"]] == ["above.txt", "below.txt"]
+
+
 def test_answer_is_saved_to_todays_record(ai):
     kb = _labor_kb()
     room = _room([kb["id"]])

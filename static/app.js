@@ -1478,7 +1478,7 @@ function normalize(text) {
 // Text to read aloud: only the answer itself, without citation marks or markdown symbols.
 function spokenText(result) {
   let text = (result.content || "")
-    .replace(/\[\d+\]/g, "")
+    .replace(/[[【]\s*\d+\s*[\]】]/g, "")
     .replace(/[≧≥]/g, "大於等於").replace(/[≦≤]/g, "小於等於")
     .replace(/(\S)\s*>\s*(?=\d)/g, "$1大於").replace(/(\S)\s*<\s*(?=\d)/g, "$1小於")
     .replace(/[*#`_>|]/g, "")

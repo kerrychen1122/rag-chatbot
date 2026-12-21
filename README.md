@@ -18,11 +18,15 @@
 
 ## 畫面
 
-| 資料庫回答（附出處與 AI 評分） | 找不到時由 AI 備援並標註 |
+| 口語提問也找得到法條，附出處 | 找不到時由 AI 回答並標註 |
 |---|---|
 | ![資料庫回答](docs/screenshots/kb-answer.png) | ![AI 備援](docs/screenshots/ai-fallback.png) |
-| **新聊天室的建議問題** | **管理後台** |
+| **YouTube 影片：沒有字幕時由本機 Whisper 轉錄** | **逐字稿：點時間跳到影片那一秒** |
+| ![影片](docs/screenshots/videos.png) | ![逐字稿](docs/screenshots/transcript.png) |
+| **新聊天室的建議問題** | **管理後台：帳號與用量** |
 | ![建議問題](docs/screenshots/suggestions.png) | ![管理後台](docs/screenshots/admin.png) |
+
+截圖於 2026-12-21 在本機拍攝：勞基法全文來自全國法規資料庫，影片是公開的衛教短片。
 
 ## 架構
 

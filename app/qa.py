@@ -215,6 +215,14 @@ def _answer(turn: Turn, question: str, history: list[dict]):
     return result
 
 
+CITATION = re.compile(r"[\[【]\s*(\d+)\s*[\]】]")
+
+
+def _cited(text: str) -> set[int]:
+    """The passage numbers an answer cites: [2], and also 【2】, which the AI sometimes writes in Chinese."""
+    return {int(n) for n in CITATION.findall(text)}
+
+
 def _answer_from(turn: Turn, question: str, history: list[dict], passages: list[dict], empty_kbs: list[str]):
     notices = [f"「{name}」資料庫沒有文件或影片，未納入查詢。" for name in empty_kbs]
     for p in passages:  # the threshold of the KB the passage comes from
@@ -240,7 +248,7 @@ def _answer_from(turn: Turn, question: str, history: list[dict], passages: list[
                 text = None  # AI failed before answering: show the raw passages below
         if text:
             # Show only passages at or above the threshold, plus any lower one the AI actually cited.
-            cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+            cited = _cited(text)
             sources = [{**p, "n": i} for i, p in enumerate(context, start=1)
                        if p["score"] >= p["threshold"] or i in cited]
             return {"type": "kb", "content": text.strip(), "sources": sources, "notices": notices}
