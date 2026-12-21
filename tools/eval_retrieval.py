@@ -48,6 +48,7 @@ class Question:
     kbs: list[str]
     expect: str | None
     contains: str | None = None
+    near: bool = False  # out of scope, but close to the knowledge base's subject
 
 
 @dataclass
@@ -56,6 +57,7 @@ class Result:
     rank: int | None  # 1-based rank of the first right passage among the candidates, None = not found
     top_score: float  # relevance of the best candidate (0 when nothing was found)
     top_file: str | None = None
+    search_rank: int | None = None  # the rank from the hybrid search alone, before AI reranking
 
 
 @dataclass
@@ -72,21 +74,32 @@ class Report:
     def out_of_scope(self) -> list[Result]:
         return [r for r in self.results if not r.question.expect]
 
-    def hit_at(self, k: int) -> float:
-        rows = self.answerable
-        return sum(1 for r in rows if r.rank and r.rank <= k) / len(rows) if rows else 0.0
+    @property
+    def reranked(self) -> bool:
+        return any(r.search_rank != r.rank for r in self.answerable) or "重新排序" in self.mode
 
-    def mrr(self) -> float:
-        rows = self.answerable
-        return sum(1 / r.rank for r in rows if r.rank) / len(rows) if rows else 0.0
+    def _ranks(self, before_rerank: bool) -> list[int | None]:
+        return [r.search_rank if before_rerank else r.rank for r in self.answerable]
 
-    def sweep(self) -> list[tuple[float, float | None, float | None]]:
-        """(threshold, share of answerable questions kept, share of out-of-scope questions refused)."""
+    def hit_at(self, k: int, before_rerank: bool = False) -> float:
+        ranks = self._ranks(before_rerank)
+        return sum(1 for rank in ranks if rank and rank <= k) / len(ranks) if ranks else 0.0
+
+    def mrr(self, before_rerank: bool = False) -> float:
+        ranks = self._ranks(before_rerank)
+        return sum(1 / rank for rank in ranks if rank) / len(ranks) if ranks else 0.0
+
+    def sweep(self) -> list[tuple[float, float | None, float | None, float | None]]:
+        """(threshold, share of answerable questions kept, share of unrelated questions refused,
+        share of near-subject out-of-scope questions refused)."""
+        def share(flags):
+            return sum(flags) / len(flags) if flags else None
+
         rows = []
         for t in THRESHOLDS:
-            kept = [r.top_score >= t for r in self.answerable]
-            refused = [r.top_score < t for r in self.out_of_scope]
-            rows.append((t, sum(kept) / len(kept) if kept else None, sum(refused) / len(refused) if refused else None))
+            rows.append((t, share([r.top_score >= t for r in self.answerable]),
+                         share([r.top_score < t for r in self.out_of_scope if not r.question.near]),
+                         share([r.top_score < t for r in self.out_of_scope if r.question.near])))
         return rows
 
 
@@ -100,7 +113,8 @@ def load_questions(path: Path) -> list[Question]:
     for i, item in enumerate(items, start=1):
         if not isinstance(item, dict) or not str(item.get("q", "")).strip() or not item.get("kbs"):
             raise EvalError(f"第 {i} 題缺少 q 或 kbs。")
-        questions.append(Question(item["q"].strip(), list(item["kbs"]), item.get("expect") or None, item.get("contains")))
+        questions.append(Question(item["q"].strip(), list(item["kbs"]), item.get("expect") or None, item.get("contains"),
+                                  near=item.get("note") == "near"))
     if not questions:
         raise EvalError("題目檔沒有題目。")
     return questions
@@ -148,6 +162,7 @@ def evaluate(questions: list[Question], kb_ids: dict[str, int], rerank: bool, me
             raise EvalError(f"「{question.q}」用到的資料庫不存在：{'、'.join(missing)}")
         passages, _empty = knowledge.search(EVAL_ACCOUNT, [kb_ids[n] for n in question.kbs], question.q,
                                             top_k=qa.CANDIDATES, meter=meter)
+        search_rank = next((i for i, p in enumerate(passages, start=1) if _is_right(p, question)), None)
         if rerank and len(passages) > 1:
             scores = llm.rerank(question.q, passages, meter)
             if scores:
@@ -156,7 +171,7 @@ def evaluate(questions: list[Question], kb_ids: dict[str, int], rerank: bool, me
                 passages.sort(key=lambda p: (p["rerank"], p["score"]), reverse=True)
         rank = next((i for i, p in enumerate(passages, start=1) if _is_right(p, question)), None)
         top = max((p["score"] for p in passages), default=0.0)
-        results.append(Result(question, rank, top, passages[0]["file_name"] if passages else None))
+        results.append(Result(question, rank, top, passages[0]["file_name"] if passages else None, search_rank))
     return results
 
 
@@ -174,26 +189,35 @@ def render(report: Report, threshold: float) -> str:
         "",
         "## 找得到嗎",
         "",
-        "| 指標 | 結果 | 意思 |",
-        "|---|---|---|",
-        f"| hit@1 | {_pct(report.hit_at(1))} | 正確段落排第一 |",
-        f"| hit@4 | {_pct(report.hit_at(4))} | 正確段落在交給 AI 回答的前 4 段裡 |",
-        f"| MRR@10 | {report.mrr():.2f} | 正確段落名次的倒數平均（1 = 每題都排第一） |",
+    ]
+    meaning = {1: "正確段落排第一", 4: "正確段落在交給 AI 回答的前 4 段裡"}
+    if report.reranked:
+        lines += ["| 指標 | 只有檢索 | 加上 AI 重新排序 | 意思 |", "|---|---|---|---|"]
+        lines += [f"| hit@{k} | {_pct(report.hit_at(k, True))} | {_pct(report.hit_at(k))} | {meaning[k]} |" for k in (1, 4)]
+        lines.append(f"| MRR@10 | {report.mrr(True):.2f} | {report.mrr():.2f} | 正確段落名次的倒數平均（1 = 每題都排第一） |")
+    else:
+        lines += ["| 指標 | 結果 | 意思 |", "|---|---|---|"]
+        lines += [f"| hit@{k} | {_pct(report.hit_at(k))} | {meaning[k]} |" for k in (1, 4)]
+        lines.append(f"| MRR@10 | {report.mrr():.2f} | 正確段落名次的倒數平均（1 = 每題都排第一） |")
+    lines += [
         "",
         "## 相關度門檻的取捨",
         "",
-        "最佳段落的相關度低於門檻，就當作資料庫找不到答案。",
+        "最佳段落的相關度低於門檻，就當作資料庫找不到答案。「相近」是主題接近、但資料庫裡沒有答案的題目，"
+        "門檻通常擋不下，要靠 AI 讀了段落後回覆找不到。",
         "",
-        "| 門檻 | 有答案的題目被保留 | 沒答案的題目被擋下 |",
-        "|---|---|---|",
+        "| 門檻 | 有答案的題目被保留 | 無關題目被擋下 | 相近題目被擋下 |",
+        "|---|---|---|---|",
     ]
-    for t, kept, refused in report.sweep():
+    for t, kept, refused, near in report.sweep():
         mark = " ← 目前設定" if abs(t - threshold) < 1e-9 else ""
-        lines.append(f"| {t:.2f}{mark} | {_pct(kept)} | {_pct(refused)} |")
-    lines += ["", "## 每一題", "", "| 題目 | 應在 | 名次 | 最高相關度 | 排第一的檔案 |", "|---|---|---|---|---|"]
+        lines.append(f"| {t:.2f}{mark} | {_pct(kept)} | {_pct(refused)} | {_pct(near)} |")
+    lines += ["", "## 每一題", "", "名次：正確段落在候選段落中的名次（— 表示前 10 段裡沒有）。", "",
+              "| 題目 | 應在 | 名次 | 最高相關度 |", "|---|---|---|---|"]
     for r in report.results:
-        lines.append(f"| {r.question.q} | {r.question.expect or '（沒有答案）'} | {r.rank or '—'} "
-                     f"| {r.top_score:.2f} | {r.top_file or '—'} |")
+        where = r.question.expect or ("（沒有答案，相近）" if r.question.near else "（沒有答案）")
+        rank = f"{r.search_rank or '—'} → {r.rank or '—'}" if report.reranked and r.question.expect else (r.rank or "—")
+        lines.append(f"| {r.question.q} | {where} | {rank} | {r.top_score:.2f} |")
     return "\n".join(lines) + "\n"
 
 

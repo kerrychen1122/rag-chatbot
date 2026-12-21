@@ -28,6 +28,7 @@ def corpus(tmp_path, monkeypatch):
         {"q": "特別休假有幾天？", "kbs": ["勞基法"], "expect": "休假.txt"},
         {"q": "心肌梗塞有什麼症狀？", "kbs": ["勞基法", "心臟病"], "expect": "心肌梗塞.txt"},
         {"q": "火星有幾顆衛星？", "kbs": ["勞基法", "心臟病"], "expect": None},
+        {"q": "加班費要繳稅嗎？", "kbs": ["勞基法"], "expect": None, "note": "near"},
     ]}, ensure_ascii=False), encoding="utf-8")
     return questions, docs
 
@@ -47,7 +48,15 @@ def test_hybrid_run_with_rerank_counts_the_cost(corpus, ai):
     assert report.mode == "混合檢索（關鍵詞 + 語意） + AI 重新排序"
     assert "rerank" in ai.kinds()
     assert report.cost_usd > 0
-    assert all(r.rank for r in report.answerable)
+    assert all(r.rank and r.search_rank for r in report.answerable)
+    text = ev.render(report, 0.4)
+    assert "| 指標 | 只有檢索 | 加上 AI 重新排序 | 意思 |" in text
+
+
+def test_reranking_that_moves_the_right_passage_shows_both_ranks():
+    report = ev.Report([ev.Result(ev.Question("q", ["kb"], "a.txt"), 1, 0.7, search_rank=3)], mode="混合檢索")
+    assert report.hit_at(1, before_rerank=True) == 0.0 and report.hit_at(1) == 1.0
+    assert "| q | a.txt | 3 → 1 | 0.70 |" in ev.render(report, 0.4)
 
 
 def test_contains_picks_the_right_passage_of_a_file():
@@ -58,32 +67,33 @@ def test_contains_picks_the_right_passage_of_a_file():
 
 
 def _report(*rows) -> ev.Report:
-    return ev.Report([ev.Result(ev.Question(f"q{i}", ["kb"], expect), rank, score)
-                      for i, (expect, rank, score) in enumerate(rows)])
+    return ev.Report([ev.Result(ev.Question(f"q{i}", ["kb"], expect, near=near), rank, score)
+                      for i, (expect, rank, score, *rest) in enumerate(rows) for near in [bool(rest and rest[0])]])
 
 
 def test_metrics_and_threshold_sweep():
-    report = _report(("a.txt", 1, 0.8), ("b.txt", 3, 0.45), ("c.txt", None, 0.3), (None, None, 0.35), (None, None, 0.1))
+    report = _report(("a.txt", 1, 0.8), ("b.txt", 3, 0.45), ("c.txt", None, 0.3), (None, None, 0.35), (None, None, 0.1),
+                     (None, None, 0.6, True))
     assert report.hit_at(1) == pytest.approx(1 / 3)
     assert report.hit_at(4) == pytest.approx(2 / 3)
     assert report.mrr() == pytest.approx((1 + 1 / 3) / 3)
-    sweep = {t: (kept, refused) for t, kept, refused in report.sweep()}
-    assert sweep[0.4] == (pytest.approx(2 / 3), 1.0)
-    assert sweep[0.3] == (1.0, 0.5)
-    assert sweep[0.5] == (pytest.approx(1 / 3), 1.0)
+    sweep = {t: rest for t, *rest in report.sweep()}
+    assert sweep[0.4] == [pytest.approx(2 / 3), 1.0, 0.0]  # the near-subject question is not stopped
+    assert sweep[0.3] == [1.0, 0.5, 0.0]
+    assert sweep[0.65] == [pytest.approx(1 / 3), 1.0, 1.0]
 
 
 def test_a_set_with_only_one_kind_of_question_shows_a_dash():
     report = _report(("a.txt", 1, 0.8))
     assert report.sweep()[0][2] is None
     text = ev.render(report, 0.4)
-    assert "| 0.40 ← 目前設定 | 100% | — |" in text
+    assert "| 0.40 ← 目前設定 | 100% | — | — |" in text
 
 
 def test_render_lists_every_question(corpus, monkeypatch):
     monkeypatch.setattr(config, "OPENAI_API_KEY", "")
     text = ev.render(ev.run(*corpus, use_ai=False), 0.4)
-    assert "hit@4" in text and "火星有幾顆衛星？" in text and "（沒有答案）" in text
+    assert "hit@4" in text and "火星有幾顆衛星？" in text and "（沒有答案）" in text and "（沒有答案，相近）" in text
 
 
 @pytest.mark.parametrize("content, message", [
