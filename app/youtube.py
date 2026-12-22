@@ -33,6 +33,11 @@ class Blocked(VideoError):
     """YouTube refused the request: it blocks most cloud servers' addresses."""
 
 
+class Unreadable(VideoError):
+    """YouTube could not be read from here for another reason (an odd reply, a rate limit, no connection).
+    From a home network the same video often works."""
+
+
 BLOCKED_MESSAGE = ("YouTube 封鎖了這台伺服器讀取字幕（雲端主機的 IP 大多會被 YouTube 擋）。"
                    "請改用本機匯入工具：在你的電腦執行 python tools/import_video.py <影片網址> --kb <資料庫名稱>"
                    "（說明見 docs/videos.md）。")
@@ -108,11 +113,11 @@ def fetch_transcript(video_id: str) -> tuple[str, list[tuple[float, str]]]:
     except (IpBlocked, RequestBlocked) as exc:
         raise Blocked(BLOCKED_MESSAGE) from exc
     except YouTubeTranscriptApiException as exc:
-        log.warning("transcript failed for %s: %s", video_id, exc)
-        raise VideoError("讀取影片字幕失敗，請稍後再試。") from exc
+        log.warning("transcript failed for %s: %s: %s", video_id, type(exc).__name__, exc)
+        raise Unreadable("讀取影片字幕失敗，請稍後再試。") from exc
     except Exception as exc:  # network errors etc.
-        log.warning("transcript failed for %s: %s", video_id, exc)
-        raise VideoError("無法連線到 YouTube 讀取字幕，請檢查網路後再試。") from exc
+        log.warning("transcript failed for %s: %s: %s", video_id, type(exc).__name__, exc)
+        raise Unreadable("無法連線到 YouTube 讀取字幕，請檢查網路後再試。") from exc
 
     lines = []
     for snippet in fetched:

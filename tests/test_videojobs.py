@@ -5,7 +5,9 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from requests import HTTPError
 from sqlalchemy import select, update
+from youtube_transcript_api import PoTokenRequired, YouTubeDataUnparsable, YouTubeRequestFailed
 
 from app import accounts, config, knowledge, main, videojobs, youtube
 
@@ -61,6 +63,23 @@ def test_a_video_without_subtitles_is_queued(alice_client, worker_on, monkeypatc
     monkeypatch.setattr(youtube, "fetch_transcript", none)
     kb = add_kb("acct2", "哺乳")
     assert alice_client.post("/api/videos", json={"kb_id": kb["id"], "url": URL}).status_code == 202
+
+
+@pytest.mark.parametrize("error", [
+    YouTubeRequestFailed("kJEKzr9rqls", HTTPError("429 Too Many Requests")),
+    YouTubeDataUnparsable("kJEKzr9rqls"),
+    PoTokenRequired("kJEKzr9rqls"),
+    ConnectionError("no route"),
+])
+def test_a_video_youtube_answers_oddly_for_is_queued(alice_client, worker_on, monkeypatch, error):
+    """Cloud servers are not always told "blocked": other failures used to stop at 「請稍後再試」."""
+    def fail(self, video_id):
+        raise error
+
+    monkeypatch.setattr(youtube.YouTubeTranscriptApi, "list", fail)
+    kb = add_kb("acct2", "婦產")
+    response = alice_client.post("/api/videos", json={"kb_id": kb["id"], "url": "https://youtu.be/kJEKzr9rqls"})
+    assert response.status_code == 202 and response.json()["job"]["status"] == "queued"
 
 
 def test_without_a_worker_the_old_message_stays(alice_client, blocked):

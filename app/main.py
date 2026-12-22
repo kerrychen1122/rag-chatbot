@@ -320,8 +320,10 @@ def add_video(body: VideoBody, request: Request):
     try:
         return knowledge.add_video(_account(request), body.kb_id, body.url, meter)
     except (knowledge.UploadError, youtube.VideoError) as exc:
-        # Blocked by YouTube (cloud servers are) or no subtitles: the user's own computer can do it.
-        if videojobs.worker_enabled() and isinstance(exc.__cause__, (youtube.Blocked, youtube.NoSubtitles)):
+        # Blocked by YouTube (cloud servers are), unreadable from here, or no subtitles: the user's own
+        # computer can do it.
+        if videojobs.worker_enabled() and isinstance(
+                exc.__cause__, (youtube.Blocked, youtube.Unreadable, youtube.NoSubtitles)):
             try:
                 job = videojobs.enqueue(_account(request), body.kb_id, body.url)
             except (videojobs.JobError, youtube.VideoError) as queue_exc:
